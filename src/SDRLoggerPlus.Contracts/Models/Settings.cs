@@ -892,8 +892,16 @@ public class ClusterSettings
     // (Bson key kept from when this was spothole-only.)
     // Empty = worldwide (recommended so the band-activity heat map reflects
     // global activity). Set a cty.dat country name to scope spots to its spotters.
+    // Never null: LiteDB's mapper stores "" as null (EmptyStringToNull), so the
+    // "worldwide" value came back null on the next load and reached the
+    // Spotter-country box as a null input value. Null reads as "" here.
     [BsonElement("spotholeSpotterCountry")]
-    public string? SpotholeSpotterCountry { get; set; } = "";
+    public string SpotholeSpotterCountry
+    {
+        get => _spotholeSpotterCountry;
+        set => _spotholeSpotterCountry = value ?? "";
+    }
+    private string _spotholeSpotterCountry = "";
 
     // Which connection to POST outbound self-spots to. The DX cluster
     // network is federated (VE7CC, DXSpider, AR-Cluster, CC Cluster all
