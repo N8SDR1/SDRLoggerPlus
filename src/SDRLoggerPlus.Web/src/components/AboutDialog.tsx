@@ -394,7 +394,7 @@ function HelpTab() {
             <li><B>SAT</B> — satellite QSOs, with the pass details filled in for you. See <em>Satellites</em> below.</li>
           </ul>
           <p>RST defaults sensibly per mode (599 CW / 59 phone). With the Combo link on, the received <B>S</B> can auto-fill from the meter (see above).</p>
-          <p>Your full logbook lives in <B>Log History</B> — search, sort and filter every QSO. Columns include date, time, call, band, mode, RST, a <B>Grid</B> column (the worked station's Maidenhead grid), name and country. <B>Drag any column</B> to reorder it — a newly added column starts at the far right until you move it, and your layout is remembered. The summary line counts <B>QSOs</B>, then <B>LoTW</B> — how many individual contacts have LoTW received. That is a contact count, not a DXCC or state total. A paper card, eQSL, QRZ confirmation, or a LoTW upload that is not confirmed yet does not add to it.</p>
+          <p>Your full logbook lives in <B>Log History</B> — search, sort and filter every QSO. Columns include date, time, call, band, mode, RST, a <B>Grid</B> column (the worked station's Maidenhead grid), name and country. <B>Drag any column</B> to reorder it — a newly added column starts at the far right until you move it, and your layout is remembered. The <B>Freq</B> button next to the Filter button shows an optional <B>frequency</B> column (MHz, after Band). It's off by default and is remembered with your layout. Its filter's <B>Blank</B> option lists contacts saved without a frequency. The summary line counts <B>QSOs</B>, then <B>LoTW</B> — how many individual contacts have LoTW received. That is a contact count, not a DXCC or state total. A paper card, eQSL, QRZ confirmation, or a LoTW upload that is not confirmed yet does not add to it.</p>
           <p>As you type a call in Log Entry, Log History <B>auto-filters</B> to that station so you can see your history with them. The same filter follows a <B>WSJT-X / JTDX DX Call</B> and a click on a <B>cluster spot</B>. Don't want that? The <B>History On/Off</B> toggle next to the Callsign field turns the auto-filter off for all three (it's remembered). Log Entry still fills, and the callbook lookup and name/grid prefill still work exactly the same.</p>
           <p><B>DXCC entity glance.</B> Immediately under the callsign info card and above the Name field, one grid shows that call's DXCC entity. When the card is absent, the grid stays in that same slot: under the dupe strip, or under the call / band / mode row when there is no dupe. Three rows, labeled Phone, CW, and Digital. Confirmed is the green square, worked but not confirmed is the amber square, and not worked is a dash — empty still needed. A country never worked still draws the grid, every cell a dash. Show nothing — no grid, no guessed country — when the typed text could still be several countries. A blue corner on a cell means this callsign has been worked on that band and mode group. The corner does not replace the square or the dash.</p>
           <p><B>Edit QSO</B> (open a row in Log History) can mark <B>LoTW received</B>, <B>eQSL received</B>, <B>QRZ received</B>, <B>Card received</B>, and <B>Card sent</B>. Received marks are the confirmations the log already stores. Card sent is the paper card that was mailed, and is not a confirmation received.</p>
@@ -546,8 +546,8 @@ function HelpTab() {
         <Section id="health" title="Logbook Health">
           <p>Opt-in maintenance for your own log, under <P>Settings → Logbook Health</P>. Nothing is ever
           changed without your confirmation, and a <B>full backup is taken automatically</B> before any
-          repair. Both tools fix your <B>local</B> log only — they never re-upload to or delete from
-          QRZ / LoTW / eQSL.</p>
+          repair. The repair tools fix your <B>local</B> log only — they never re-upload to or delete from
+          QRZ / LoTW / eQSL. The one exception is <B>Missing frequencies</B>, where each save is an ordinary QSO edit.</p>
           <ul className="ml-4 list-disc space-y-1.5">
             <li><B>Verify QSO times.</B> Scans for QSOs whose stored date lost its time-of-day to an old
               bug (the time still survives in the ADIF <span className="font-mono">TIME_ON</span> field) and
@@ -558,6 +558,10 @@ function HelpTab() {
               most complete — and pre-checks the rest. When the copies have <B>different modes</B> (e.g. CW
               vs FT8, a likely wrong-mode entry) it flags the set and leaves it to you: tick exactly the rows
               to remove. At least one QSO in every set is always kept.</li>
+            <li><B>Missing frequencies.</B> Lists contacts saved with no frequency, newest first. Type the
+              frequency in MHz and press <B>Save</B>; it must fall in the band the contact was logged on.
+              Nothing is filled in for you. Saving works like an edit in Log History, so the corrected contact
+              is sent to QRZ again; LoTW and eQSL aren't changed.</li>
             <li><B>Callsign Suggestions (Super Check Partial).</B> Manage the master call list used for
               Log-Entry suggestions here — a seed ships built-in; update it on demand from
               supercheckpartial.com.</li>

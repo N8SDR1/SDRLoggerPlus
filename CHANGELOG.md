@@ -3,6 +3,21 @@
 All notable changes to SDRLoggerPlus v2 are recorded here.
 This file is bundled with the app and shown in About → Changelog.
 
+## 2026-11-28 — v2.15.10 "Deneb"
+
+**See each contact's frequency in Log History, and fill in contacts saved without one.**
+
+### Added — Freq column in Log History
+A new **Freq** button next to the Filter button shows a frequency column in MHz, right after Band. It's off by default, and once turned on it stays on with the rest of your column layout. The column's filter takes MHz; choose **Blank** to list contacts with no frequency.
+
+### Added — Logbook Health: Missing frequencies
+**Settings → Logbook Health → Find missing frequencies** lists every contact saved with no frequency, newest first. Type the frequency in MHz and press **Save** (or Enter). It's checked against the band the contact was logged on, so a typo like 7.074 on a 20m contact is refused. Nothing is filled in automatically: the band alone doesn't say where in the band you were. Saving works like an edit in Log History, so the corrected contact is sent to QRZ again (its copy had no frequency either). LoTW and eQSL aren't changed.
+
+Most blank frequencies come from contacts logged with Following on before v2.15.8, or from older imports that had none.
+
+### Fixed — DX Cluster spotter country
+The DX Cluster's **Spotter country** setting came back as nothing at all instead of empty after a restart, because the database stores empty text that way. Spots were unaffected (both meant worldwide), but the settings box received an invalid value. It now always reads back as empty.
+
 ## 2026-11-27 — v2.15.9 "Deneb"
 
 **Solar flux and sunspot number now show today's values.**
