@@ -6,6 +6,7 @@ import {
   type QsoDuplicateScanResult, type QsoDuplicateRemoveResult,
   type CountryNameAuditResult, type CountryNameNormalizeResult,
 } from '../../api/client';
+import { MissingFrequencyCard } from './MissingFrequencyCard';
 
 /**
  * Settings → Logbook Health → Verify QSO times.
@@ -502,6 +503,8 @@ export function LogbookHealthSection() {
           <span>Renames the country on your <strong>local</strong> QSOs only — sync flags are untouched, so nothing is re-uploaded to QRZ / LoTW / eQSL.</span>
         </div>
       </div>
+
+      <MissingFrequencyCard />
     </div>
   );
 }

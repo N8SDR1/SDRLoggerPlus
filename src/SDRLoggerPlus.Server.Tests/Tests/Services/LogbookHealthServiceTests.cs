@@ -86,4 +86,47 @@ public class LogbookHealthServiceTests
         r.FixableSamples[0].ProposedQsoDate.Should()
             .Be(new DateTime(2026, 3, 10, 14, 30, 0, DateTimeKind.Utc));
     }
+
+    // ── Missing frequency ──
+
+    private static Qso F(string id, double? freq, int day) => new()
+    {
+        Id = id, Callsign = "K" + id, QsoDate = new DateTime(2026, 11, day, 12, 0, 0, DateTimeKind.Utc),
+        TimeOn = "1200", Band = "20m", Mode = "FT8", Frequency = freq,
+    };
+
+    private static async Task<MissingFrequencyAuditResult> AuditFreq(params Qso[] qsos)
+    {
+        var repo = new Mock<IQsoRepository>();
+        repo.Setup(r => r.GetAllAsync()).ReturnsAsync(qsos.ToList());
+        return await new LogbookHealthService(repo.Object).AuditMissingFrequencyAsync();
+    }
+
+    [Fact]
+    public async Task Missing_frequency_lists_null_and_zero_newest_first()
+    {
+        var r = await AuditFreq(F("1", 14074, 1), F("2", null, 2), F("3", 0, 5), F("4", 7074, 3));
+
+        r.TotalQsos.Should().Be(4);
+        r.MissingCount.Should().Be(2);
+        r.Qsos.Select(q => q.Id).Should().Equal("3", "2");
+        r.Qsos[0].Band.Should().Be("20m");
+    }
+
+    [Fact]
+    public async Task Missing_frequency_is_empty_when_every_qso_has_one()
+    {
+        var r = await AuditFreq(F("1", 14074, 1), F("2", 7074.5, 2));
+        r.MissingCount.Should().Be(0);
+        r.Qsos.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Missing_frequency_never_writes()
+    {
+        var repo = new Mock<IQsoRepository>();
+        repo.Setup(r => r.GetAllAsync()).ReturnsAsync(new List<Qso> { F("1", null, 1) });
+        await new LogbookHealthService(repo.Object).AuditMissingFrequencyAsync();
+        repo.Verify(r => r.UpdateAsync(It.IsAny<string>(), It.IsAny<Qso>(), It.IsAny<bool>()), Times.Never);
+    }
 }

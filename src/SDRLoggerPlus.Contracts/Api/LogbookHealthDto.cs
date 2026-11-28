@@ -109,3 +109,23 @@ public record CountryNameNormalizeRequest(IReadOnlyList<int> Dxccs);
 
 /// <summary>Outcome of a country-name normalization.</summary>
 public record CountryNameNormalizeResult(int Requested, int Changed, int Skipped);
+
+// ── Missing frequency ───────────────────────────────────────────────────────────
+
+/// <summary>A QSO stored with no frequency (null or zero).</summary>
+public record MissingFrequencyQso(
+    string Id,
+    string Callsign,
+    DateTime QsoDate,
+    string? TimeOn,
+    string Band,
+    string Mode);
+
+/// <summary>
+/// Read-only result of a missing-frequency scan. Qsos is newest-first and capped; MissingCount is
+/// the full total. Nothing is filled in automatically — the frequency can't be recovered from the row.
+/// </summary>
+public record MissingFrequencyAuditResult(
+    int TotalQsos,
+    int MissingCount,
+    IReadOnlyList<MissingFrequencyQso> Qsos);

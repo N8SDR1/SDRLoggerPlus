@@ -298,6 +298,28 @@ public class LogbookHealthService
         return hh * 60 + mm;
     }
 
+    // ── Missing frequency ────────────────────────────────────────────────────────────────────────
+    private const int MissingFrequencyCap = 500;
+
+    /// <summary>
+    /// Read-only: QSOs stored with no frequency (null or zero) — e.g. contacts logged while Following
+    /// a rig before v2.15.8, which could save a blank frequency. Never fills anything in: the band
+    /// alone doesn't say where in the band the contact was, so the operator enters each one.
+    /// </summary>
+    public async Task<MissingFrequencyAuditResult> AuditMissingFrequencyAsync()
+    {
+        var all = (await _repository.GetAllAsync()).ToList();
+        var missing = all
+            .Where(q => q.Frequency is not double f || f <= 0 || double.IsNaN(f))
+            .OrderByDescending(q => q.QsoDate)
+            .ToList();
+        var rows = missing
+            .Take(MissingFrequencyCap)
+            .Select(q => new MissingFrequencyQso(q.Id, q.Callsign, q.QsoDate, q.TimeOn, q.Band, q.Mode))
+            .ToList();
+        return new MissingFrequencyAuditResult(all.Count, missing.Count, rows);
+    }
+
     // ── Normalize country names ──────────────────────────────────────────────────────────────────
     private const int CountryGroupCap = 500;
 

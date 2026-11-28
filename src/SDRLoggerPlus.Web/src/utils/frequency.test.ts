@@ -4,6 +4,7 @@ import {
   spotKhzToHz,
   formMhzToStoredKhz,
   formatLogFrequencyMhz,
+  parseFillFrequency,
   rigHzToStoredKhz,
   storedKhzToFormMhz,
   logEntryFrequencyMhz,
@@ -113,5 +114,24 @@ describe('formatLogFrequencyMhz', () => {
     expect(formatLogFrequencyMhz(undefined)).toBe('');
     expect(formatLogFrequencyMhz(null)).toBe('');
     expect(formatLogFrequencyMhz(0)).toBe('');
+  });
+});
+
+describe('parseFillFrequency', () => {
+  it('accepts a frequency inside the logged band', () => {
+    expect(parseFillFrequency('14.074', '20m')).toEqual({ khz: 14074 });
+    expect(parseFillFrequency(' 7.0305 ', '40M')).toEqual({ khz: 7030.5 });
+  });
+  it('rejects a frequency outside the logged band', () => {
+    const r = parseFillFrequency('7.074', '20m');
+    expect('error' in r && r.error).toMatch(/Not in 20m/);
+  });
+  it('rejects blanks and junk', () => {
+    expect('error' in parseFillFrequency('', '20m')).toBe(true);
+    expect('error' in parseFillFrequency('abc', '20m')).toBe(true);
+    expect('error' in parseFillFrequency('0', '20m')).toBe(true);
+  });
+  it('accepts any positive frequency when the band is unknown', () => {
+    expect(parseFillFrequency('3.330', 'SW')).toEqual({ khz: 3330 });
   });
 });

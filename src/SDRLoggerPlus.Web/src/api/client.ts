@@ -1277,6 +1277,9 @@ class ApiClient {
     return this.fetch<CountryNameAuditResult>('/logbookhealth/country-names');
   }
   // dxccs empty = normalize all proposed entities.
+  async scanMissingFrequency(): Promise<MissingFrequencyAuditResult> {
+    return this.fetch<MissingFrequencyAuditResult>('/logbookhealth/missing-frequency');
+  }
   async normalizeCountryNames(dxccs: number[]): Promise<CountryNameNormalizeResult> {
     return this.fetch<CountryNameNormalizeResult>('/logbookhealth/country-names/normalize', {
       method: 'POST', body: JSON.stringify({ dxccs }),
@@ -1366,6 +1369,9 @@ export interface CountryNameAuditResult {
   groups: CountryNameGroup[];
 }
 export interface CountryNameNormalizeResult { requested: number; changed: number; skipped: number; }
+
+export interface MissingFrequencyQso { id: string; callsign: string; qsoDate: string; timeOn?: string; band: string; mode: string; }
+export interface MissingFrequencyAuditResult { totalQsos: number; missingCount: number; qsos: MissingFrequencyQso[]; }
 
 export interface AuthDevice { id: string; name: string; createdUtc: string; lastSeenUtc?: string; }
 

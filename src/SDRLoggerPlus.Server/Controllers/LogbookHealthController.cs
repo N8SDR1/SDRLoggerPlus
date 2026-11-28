@@ -82,6 +82,15 @@ public class LogbookHealthController : ControllerBase
         return Ok(result);
     }
 
+    /// <summary>
+    /// Read-only scan: QSOs with no frequency. There's no repair endpoint — each one is fixed with
+    /// the normal QSO edit (PUT /api/qsos/{id}), which re-queues it for QRZ since the uploaded copy
+    /// is missing the frequency too.
+    /// </summary>
+    [HttpGet("missing-frequency")]
+    public async Task<ActionResult<MissingFrequencyAuditResult>> ScanMissingFrequency()
+        => Ok(await _health.AuditMissingFrequencyAsync());
+
     /// <summary>Read-only scan: DXCC entities logged under more than one country-name spelling.</summary>
     [HttpGet("country-names")]
     public async Task<ActionResult<CountryNameAuditResult>> ScanCountryNames()

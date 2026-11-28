@@ -6,6 +6,8 @@
 // The rig readouts and the log form display MHz; band lookups want Hz. Keeping the
 // conversions here — named by unit — stops the recurring kHz-treated-as-Hz mistake.
 
+import { BAND_RANGES } from './spotBands';
+
 /** A spot frequency in kHz → the MHz string the log form shows (6 dp).
  *  e.g. 14250 → "14.250000". */
 export function spotKhzToMhzString(khz: number): string {
@@ -59,6 +61,22 @@ export function formatLogFrequencyMhz(khz: number | null | undefined): string {
   if (khz == null || !Number.isFinite(khz) || khz <= 0) return '';
   const fixed = storedKhzToFormMhz(khz).toFixed(6);
   return fixed.replace(/0{1,3}$/, '');
+}
+
+/**
+ * Check a frequency typed (in MHz) to fill in a QSO that has none, against the
+ * band the QSO was logged on. Returns the kHz value to store, or why it can't
+ * be used — a frequency outside the logged band is almost always a typo.
+ */
+export function parseFillFrequency(text: string, band: string): { khz: number } | { error: string } {
+  const mhz = Number(text.trim());
+  if (!text.trim() || !Number.isFinite(mhz) || mhz <= 0) return { error: 'Enter a frequency in MHz' };
+  const khz = formMhzToStoredKhz(mhz);
+  const range = BAND_RANGES[band.trim().toLowerCase()];
+  if (range && (khz < range[0] || khz > range[1])) {
+    return { error: `Not in ${band} (${range[0] / 1000}–${range[1] / 1000} MHz)` };
+  }
+  return { khz };
 }
 
 // -- Log Entry frequency --------------------------------------------------
