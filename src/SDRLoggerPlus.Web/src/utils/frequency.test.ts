@@ -3,6 +3,7 @@ import {
   spotKhzToMhzString,
   spotKhzToHz,
   formMhzToStoredKhz,
+  formatLogFrequencyMhz,
   rigHzToStoredKhz,
   storedKhzToFormMhz,
   logEntryFrequencyMhz,
@@ -98,5 +99,19 @@ describe('logEntryFrequencyMhz', () => {
 
   it('keeps the S.A.T. uplink in SAT mode', () => {
     expect(logEntryFrequencyMhz({ ...base, satMode: true, formFrequency: '145.900000' })).toEqual({ mhz: '145.900000', fromRig: false });
+  });
+});
+
+describe('formatLogFrequencyMhz', () => {
+  it('shows kHz resolution, finer only when stored', () => {
+    expect(formatLogFrequencyMhz(14074)).toBe('14.074');
+    expect(formatLogFrequencyMhz(14225.5)).toBe('14.2255');
+    expect(formatLogFrequencyMhz(7030.05)).toBe('7.03005');
+    expect(formatLogFrequencyMhz(144000)).toBe('144.000');
+  });
+  it('is blank without a frequency', () => {
+    expect(formatLogFrequencyMhz(undefined)).toBe('');
+    expect(formatLogFrequencyMhz(null)).toBe('');
+    expect(formatLogFrequencyMhz(0)).toBe('');
   });
 });

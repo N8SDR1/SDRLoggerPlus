@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ScrollText, Search, Calendar, Radio, Filter, X, CloudUpload, Loader2, Pencil, Trash2, Upload, Download, FileDown, FileText, CheckCircle, AlertTriangle, XCircle } from 'lucide-react';
 import { AgGridReact } from 'ag-grid-react';
-import { ColDef, GridApi, GridReadyEvent, ICellRendererParams, SelectionChangedEvent } from 'ag-grid-community';
+import { ColDef, ColumnState, GridApi, GridReadyEvent, ICellRendererParams, SelectionChangedEvent } from 'ag-grid-community';
 import 'ag-grid-community/styles/ag-grid.css';
 import 'ag-grid-community/styles/ag-theme-alpine.css';
 import { api, QsoResponse, UpdateQsoRequest, AdifImportResponse, ConfirmationSource, ConfirmationMergeResponse } from '../api/client';
@@ -15,7 +15,8 @@ import { useAppStore } from '../store/appStore';
 import { useSettingsStore } from '../store/settingsStore';
 import { useAgGridState } from '../hooks/useAgGridState';
 import { utcDatePart, toUtcInstant } from '../utils/qsoDateTime';
-import { formMhzToStoredKhz, storedKhzToFormMhz } from '../utils/frequency';
+import { formMhzToStoredKhz, storedKhzToFormMhz, formatLogFrequencyMhz } from '../utils/frequency';
+import { placeColumnAfter } from '../utils/gridColumnOrder';
 import { selectOptionsFor, LOG_MODES } from '../utils/qsoFieldOptions';
 import { ALL_BANDS } from '../utils/spotBands';
 import { filterQsos, hasQuickFilter, deriveBandOptions, deriveModeOptions } from '../utils/logHistoryFilter';
@@ -187,6 +188,10 @@ export function LogHistoryPlugin() {
   const [fromDate, setFromDate] = useState<string>('');
   const [toDate, setToDate] = useState<string>('');
   const [showFilters, setShowFilters] = useState(false);
+  // Mirrors the Freq column's visibility. The grid owns it (initialHide, then
+  // the saved column layout), so the toggle survives restarts with the rest of
+  // the layout instead of a second setting that could disagree with it.
+  const [showFrequency, setShowFrequency] = useState(false);
   // How many rows survive the quick filters AND the grid's own column filters.
   // Driven by the grid rather than the server now that the whole log is local.
   const [visibleCount, setVisibleCount] = useState(0);
@@ -403,8 +408,28 @@ export function LogHistoryPlugin() {
   const gridApiRef = useRef<GridApi<QsoResponse> | null>(null);
   const handleGridReady = useCallback((params: GridReadyEvent<QsoResponse>) => {
     gridApiRef.current = params.api;
+    const saved = useSettingsStore.getState().settings.gridStates['logHistory'];
     onGridReady(params);
+    // A layout saved before the Freq column existed would leave it at the end;
+    // put it beside Band where it belongs. Layouts that know it keep their order.
+    if (saved && !saved.includes('"frequency"')) {
+      const state = params.api.getColumnState() as ColumnState[];
+      params.api.applyColumnState({ state: placeColumnAfter(state, 'frequency', 'band'), applyOrder: true });
+    }
+    setShowFrequency(params.api.getColumn('frequency')?.isVisible() ?? false);
   }, [onGridReady]);
+
+  const handleColumnVisible = useCallback((event: Parameters<typeof onColumnChanged>[0]) => {
+    setShowFrequency(event.api.getColumn('frequency')?.isVisible() ?? false);
+    onColumnChanged(event);
+  }, [onColumnChanged]);
+
+  const toggleFrequency = useCallback(() => {
+    const grid = gridApiRef.current;
+    if (!grid) return;
+    const visible = grid.getColumn('frequency')?.isVisible() ?? false;
+    grid.setColumnsVisible(['frequency'], !visible);
+  }, []);
 
   const handleSelectionChanged = useCallback((event: SelectionChangedEvent<QsoResponse>) => {
     setSelectedQsos(event.api.getSelectedRows());
@@ -689,6 +714,22 @@ export function LogHistoryPlugin() {
       field: 'band',
       cellClass: 'font-mono text-accent-info',
       width: 70,
+      resizable: true,
+    },
+    {
+      // Optional — off until the Freq button turns it on. initialHide (not
+      // hide) so a later columnDefs refresh can't re-hide a column the user showed.
+      colId: 'frequency',
+      headerName: 'Freq',
+      headerTooltip: 'Frequency in MHz',
+      field: 'frequency',
+      initialHide: true,
+      valueFormatter: (params) => formatLogFrequencyMhz(params.value),
+      // Filter in MHz, the unit on screen; sorting stays on the stored kHz number.
+      filter: 'agNumberColumnFilter',
+      filterValueGetter: (params) => params.data?.frequency ? storedKhzToFormMhz(params.data.frequency) : null,
+      cellClass: 'font-mono text-dark-200',
+      width: 100,
       resizable: true,
     },
     {
@@ -1271,6 +1312,16 @@ export function LogHistoryPlugin() {
             <Filter className="w-4 h-4" />
           </button>
 
+          {/* Optional Freq column — off by default, remembered with the grid layout */}
+          <button
+            onClick={toggleFrequency}
+            className={`glass-button px-2 py-1.5 text-sm font-mono ${showFrequency ? 'bg-accent-primary/20 text-accent-primary' : 'text-dark-300'}`}
+            title={showFrequency ? 'Hide the frequency column' : 'Show the frequency column'}
+            aria-pressed={showFrequency}
+          >
+            Freq
+          </button>
+
           {/* Clear Filters */}
           {hasActiveFilters && (
             <button
@@ -1407,7 +1458,7 @@ export function LogHistoryPlugin() {
               onGridReady={handleGridReady}
               onColumnMoved={onColumnChanged}
               onColumnResized={onColumnChanged}
-              onColumnVisible={onColumnChanged}
+              onColumnVisible={handleColumnVisible}
               onColumnPinned={onColumnChanged}
               onSortChanged={onSortChanged}
             />

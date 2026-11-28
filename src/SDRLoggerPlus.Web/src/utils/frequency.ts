@@ -50,6 +50,17 @@ export function storedKhzToFormMhz(khz: number): number {
   return Math.round((khz / 1000) * 1e6) / 1e6;
 }
 
+/**
+ * A stored frequency (kHz) as MHz text for a log table: at least kHz
+ * resolution (3 decimals), finer only when the stored value has it —
+ * 14074 → "14.074", 14225.5 → "14.2255". Blank when there is no frequency.
+ */
+export function formatLogFrequencyMhz(khz: number | null | undefined): string {
+  if (khz == null || !Number.isFinite(khz) || khz <= 0) return '';
+  const fixed = storedKhzToFormMhz(khz).toFixed(6);
+  return fixed.replace(/0{1,3}$/, '');
+}
+
 // -- Log Entry frequency --------------------------------------------------
 
 /**
