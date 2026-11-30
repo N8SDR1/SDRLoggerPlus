@@ -72,10 +72,8 @@ export interface AdifMonitorSettings {
 
 export interface ClubLogSettings {
   enabled: boolean;
-  email: string;
-  password: string;
   callsign: string; // defaults to station callsign when empty
-  apiKey: string;   // Club Log application key (issued to app authors on request)
+  token: string;    // personal REST API token from Club Log → Settings → API
 }
 
 export interface HrdLogSettings {
@@ -626,10 +624,8 @@ const defaultSettings: Settings = {
   },
   clubLog: {
     enabled: false,
-    email: '',
-    password: '',
     callsign: '',
-    apiKey: '',
+    token: '',
   },
   hrdLog: {
     enabled: false,

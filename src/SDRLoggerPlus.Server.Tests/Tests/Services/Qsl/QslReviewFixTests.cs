@@ -124,18 +124,18 @@ public class SettingsSaveClearsClubLogBlockTests : IDisposable
         try { Directory.Delete(_dir, recursive: true); } catch { }
     }
 
-    private static UserSettings Settings(string clubLogPassword) => new()
+    private static UserSettings Settings(string clubLogToken) => new()
     {
         Station = { Callsign = "N9BC" },
-        ClubLog = { Enabled = true, ApiKey = "key", Email = "a@b.c", Password = clubLogPassword },
+        ClubLog = { Enabled = true, Token = clubLogToken },
     };
 
     private async Task<(ClubLogService ClubLog, SettingsController Controller, Mock<ISettingsService> Service)>
-        BlockedSetup(string existingPassword)
+        BlockedSetup(string existingToken)
     {
         var clubLog = new ClubLogService(
             new Mock<ISettingsService>().Object,
-            QslTestDoubles.RespondingWith(HttpStatusCode.OK, "OK"),
+            QslTestDoubles.RespondingWith(HttpStatusCode.Created, "{\"status\":\"created\",\"qsoid\":1}"),
             NullLogger<ClubLogService>.Instance,
             _store);
 
@@ -143,14 +143,14 @@ public class SettingsSaveClearsClubLogBlockTests : IDisposable
         _store.Save(new QslBlockState { ClubLogBlockedUtc = DateTime.UtcNow, ClubLogReason = "HTTP 403" });
         var rearmed = new ClubLogService(
             new Mock<ISettingsService>().Object,
-            QslTestDoubles.RespondingWith(HttpStatusCode.OK, "OK"),
+            QslTestDoubles.RespondingWith(HttpStatusCode.Created, "{\"status\":\"created\",\"qsoid\":1}"),
             NullLogger<ClubLogService>.Instance,
             _store);
         rearmed.IsBlocked.Should().BeTrue("precondition: the persisted block must load");
 
         var settingsService = new Mock<ISettingsService>();
         settingsService.Setup(s => s.GetSettingsAsync(It.IsAny<string>()))
-            .ReturnsAsync(Settings(existingPassword));
+            .ReturnsAsync(Settings(existingToken));
         settingsService.Setup(s => s.SaveSettingsAsync(It.IsAny<UserSettings>()))
             .ReturnsAsync((UserSettings s) => s);
 
@@ -167,9 +167,9 @@ public class SettingsSaveClearsClubLogBlockTests : IDisposable
     [Fact]
     public async Task SavingChangedCredentialsClearsTheBlock()
     {
-        var (clubLog, controller, _) = await BlockedSetup(existingPassword: "old-pw");
+        var (clubLog, controller, _) = await BlockedSetup(existingToken: "cl_old");
 
-        await controller.SaveSettings(Settings("new-pw"));
+        await controller.SaveSettings(Settings("cl_new"));
 
         clubLog.IsBlocked.Should().BeFalse("corrected credentials must re-arm uploads");
         _store.Load().ClubLogBlockedUtc.Should().BeNull("the persisted state must clear too");
@@ -181,9 +181,9 @@ public class SettingsSaveClearsClubLogBlockTests : IDisposable
         // Re-saving while still blocked with the SAME credentials must not
         // re-arm uploads against a password Club Log already rejected —
         // repetition is what triggers its IP firewall.
-        var (clubLog, controller, _) = await BlockedSetup(existingPassword: "same-pw");
+        var (clubLog, controller, _) = await BlockedSetup(existingToken: "cl_same");
 
-        var unrelated = Settings("same-pw");
+        var unrelated = Settings("cl_same");
         unrelated.Station.Callsign = "N9BC/P";
         await controller.SaveSettings(unrelated);
 
@@ -231,7 +231,7 @@ public class QsoServiceContainerWiringTests : IDisposable
         services.AddScoped<IQsoRepository>(_ => new LiteQsoRepository(_fixture.Context));
         services.AddScoped<QslSyncRecorder>();
         services.AddSingleton(new ClubLogService(
-            ClubLogSettings(), QslTestDoubles.RespondingWith(HttpStatusCode.OK, "OK"),
+            ClubLogSettings(), QslTestDoubles.RespondingWith(HttpStatusCode.Created, "{\"status\":\"created\",\"qsoid\":1}"),
             NullLogger<ClubLogService>.Instance));
         services.AddSingleton(Hub());
         // The registration under test — identical shape to Program.cs.
@@ -262,7 +262,7 @@ public class QsoServiceContainerWiringTests : IDisposable
         var settings = new UserSettings
         {
             Station = { Callsign = "N9BC" },
-            ClubLog = { Enabled = true, ApiKey = "key", Email = "a@b.c", Password = "pw" },
+            ClubLog = { Enabled = true, Token = "cl_test" },
         };
         var mock = new Mock<ISettingsService>();
         mock.Setup(s => s.GetSettingsAsync(It.IsAny<string>())).ReturnsAsync(settings);

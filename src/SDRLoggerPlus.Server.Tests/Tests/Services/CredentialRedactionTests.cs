@@ -152,26 +152,27 @@ public class CredentialRedactionTests
     }
 
     [Fact]
-    public async Task ClubLogDoesNotLogAPasswordTheServiceEchoesBack()
+    public async Task ClubLogDoesNotLogATokenTheServiceEchoesBack()
     {
-        const string password = "clublog-password-7777";
+        const string token = "cl_secret_token_7777";
         var logger = new CapturingLogger<ClubLogService>();
         var settings = new Mock<ISettingsService>();
         settings.Setup(s => s.GetSettingsAsync()).ReturnsAsync(new UserSettings
         {
             ClubLog = new ClubLogSettings
             {
-                Enabled = true, ApiKey = "CLUBLOG-KEY-1", Email = "n9bc@example.com",
-                Password = password, Callsign = "N9BC",
+                Enabled = true, Token = token, Callsign = "N9BC",
             },
         });
 
-        var handler = new StubHandler(HttpStatusCode.OK, $"Login rejected for password {password}");
+        var handler = new StubHandler(HttpStatusCode.Unauthorized,
+            $"{{\"error\":{{\"code\":\"unauthorized\",\"message\":\"Token {token} not recognised\"}}}}");
         var service = new ClubLogService(settings.Object, new HttpClient(handler), logger);
 
-        await service.UploadQsoAsync(NewQso());
+        var result = await service.UploadQsoAsync(NewQso());
 
-        logger.All.Should().NotContain(password);
+        logger.All.Should().NotContain(token);
+        result.Error.Should().NotContain(token, "the ledger stores this message");
     }
 
     [Fact]

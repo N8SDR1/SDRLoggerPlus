@@ -2006,12 +2006,23 @@ function AdifMonitorSettingsSection() {
   );
 }
 
-// Club Log Settings Section
+// Club Log Settings Section — REST API with a personal token (Settings → API on clublog.org).
 function ClubLogSettingsSection() {
   const { settings, updateClubLogSettings } = useSettingsStore();
   const clubLog = settings.clubLog;
   const [testStatus, setTestStatus] = useState<'idle' | 'testing' | 'ok' | 'fail'>('idle');
   const [testMessage, setTestMessage] = useState('');
+  const [blocked, setBlocked] = useState(false);
+
+  // Whether uploads are paused because Club Log refused the token or callsign.
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/qsl-sync/clublog-block')
+      .then(r => (r.ok ? r.json() : null))
+      .then(b => { if (!cancelled && b) setBlocked(!!b.blocked); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   const handleTest = async () => {
     setTestStatus('testing');
@@ -2020,33 +2031,50 @@ function ClubLogSettingsSection() {
       const response = await fetch('/api/clublog/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: clubLog.email,
-          password: clubLog.password,
-          callsign: clubLog.callsign,
-          apiKey: clubLog.apiKey,
-        }),
-        signal: AbortSignal.timeout(15000),
+        body: JSON.stringify({ token: clubLog.token, callsign: clubLog.callsign }),
+        signal: AbortSignal.timeout(20000),
       });
       const result = await response.json();
       setTestStatus(result.success ? 'ok' : 'fail');
       setTestMessage(result.message ?? '');
+      setBlocked(!!result.blocked);
     } catch (err) {
       setTestStatus('fail');
       setTestMessage(`Test failed: ${err instanceof Error ? err.message : err}`);
     }
   };
 
+  const needsToken = clubLog.enabled && !clubLog.token?.trim();
+
   return (
     <div className="space-y-6">
       <div>
         <h3 className="text-lg font-semibold font-ui text-dark-200 mb-1">Club Log</h3>
         <p className="text-sm text-dark-300">
-          Upload each QSO to Club Log in real time as you log it. Test Credentials checks the
-          values in this form and shows Club Log's own reply. Save before uploads use them.
-          A successful test also re-enables uploads after an authentication failure.
+          Upload each QSO to Club Log as you log it. Club Log now connects programs with a
+          personal <strong className="text-dark-200">token</strong> instead of your email and password.
         </p>
       </div>
+
+      {needsToken && (
+        <div className="p-3 bg-accent-warning/10 border border-accent-warning/40 rounded-lg flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-accent-warning" />
+          <p className="text-sm text-dark-200">
+            Club Log upload is on but there is no token, so nothing is being sent. Create a token
+            (steps below), paste it here and press Save.
+          </p>
+        </div>
+      )}
+
+      {blocked && (
+        <div className="p-3 bg-accent-danger/10 border border-accent-danger/40 rounded-lg flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-accent-danger" />
+          <p className="text-sm text-dark-200">
+            Uploads are paused: Club Log refused the token or the callsign. Paste a new token or
+            correct the callsign and press Save, or run Test Connection.
+          </p>
+        </div>
+      )}
 
       <div className="flex items-center justify-between p-3 bg-dark-700 rounded-lg">
         <div>
@@ -2055,6 +2083,8 @@ function ClubLogSettingsSection() {
         </div>
         <button
           onClick={() => updateClubLogSettings({ enabled: !clubLog.enabled })}
+          aria-pressed={clubLog.enabled}
+          aria-label="Enable Club Log upload"
           className={`relative w-11 h-6 rounded-full transition-colors ${clubLog.enabled ? 'bg-accent-primary' : 'bg-dark-500'}`}
         >
           <span className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full transition-transform ${clubLog.enabled ? 'translate-x-5' : ''}`} />
@@ -2062,52 +2092,61 @@ function ClubLogSettingsSection() {
       </div>
 
       <div className={`space-y-4 ${!clubLog.enabled ? 'opacity-50' : ''}`}>
+        <div className="p-3 bg-dark-700 rounded-lg text-sm text-dark-200 space-y-1">
+          <p className="font-medium">Getting a token</p>
+          <ol className="list-decimal ml-5 space-y-0.5 text-dark-300">
+            <li>
+              Sign in at{' '}
+              <a
+                href="https://clublog.org/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-accent-primary hover:underline inline-flex items-center gap-1"
+              >
+                clublog.org <ExternalLink className="w-3 h-3" />
+              </a>{' '}
+              and open <strong className="text-dark-200">Settings → API</strong>.
+            </li>
+            <li>
+              Give the token a label such as SDRLogger+ and click{' '}
+              <strong className="text-dark-200">Create token</strong>. Leave Test mode unticked.
+            </li>
+            <li>
+              Club Log shows the token <strong className="text-dark-200">once</strong>. Copy it, paste
+              it below, then press Save.
+            </li>
+          </ol>
+        </div>
+
         <div className="grid grid-cols-2 gap-4">
           <div className="space-y-2">
-            <label className="text-sm font-medium font-ui text-dark-200">Email</label>
+            <label htmlFor="clublog-token" className="text-sm font-medium font-ui text-dark-200">Token</label>
             <input
-              type="email"
-              value={clubLog.email}
-              onChange={(e) => updateClubLogSettings({ email: e.target.value })}
-              placeholder="you@example.com"
-              className="glass-input w-full"
-            />
-          </div>
-          <div className="space-y-2">
-            <label className="text-sm font-medium font-ui text-dark-200">Application password</label>
-            <input
+              id="clublog-token"
               type="password"
-              value={clubLog.password}
-              onChange={(e) => updateClubLogSettings({ password: e.target.value })}
-              placeholder="Application password"
-              className="glass-input w-full"
+              value={clubLog.token}
+              onChange={(e) => updateClubLogSettings({ token: e.target.value.trim() })}
+              placeholder="cl_…"
+              autoComplete="off"
+              spellCheck={false}
+              className="glass-input w-full font-mono"
             />
             <p className="text-xs text-dark-300">
-              Club Log → Settings → App Passwords. The password you use to sign in to the website is not accepted.
+              Treat it like a password. If you lose it, revoke it in Club Log and create another.
             </p>
           </div>
           <div className="space-y-2">
-            <label className="text-sm font-medium font-ui text-dark-200">Callsign</label>
+            <label htmlFor="clublog-callsign" className="text-sm font-medium font-ui text-dark-200">Callsign</label>
             <input
+              id="clublog-callsign"
               type="text"
               value={clubLog.callsign}
               onChange={(e) => updateClubLogSettings({ callsign: e.target.value.toUpperCase() })}
               placeholder={settings.station.callsign || 'Station callsign'}
               className="glass-input w-full font-mono"
             />
-            <p className="text-xs text-dark-300">Leave empty to use your station callsign</p>
-          </div>
-          <div className="space-y-2">
-            <label className="text-sm font-medium font-ui text-dark-200">Application Key</label>
-            <input
-              type="password"
-              value={clubLog.apiKey}
-              onChange={(e) => updateClubLogSettings({ apiKey: e.target.value })}
-              placeholder="Club Log application key"
-              className="glass-input w-full font-mono"
-            />
             <p className="text-xs text-dark-300">
-              Issued by Club Log on request — see clublog.freshdesk.com (article 54906)
+              Leave empty to use your station callsign. It must be a callsign on your Club Log account.
             </p>
           </div>
         </div>
@@ -2116,22 +2155,19 @@ function ClubLogSettingsSection() {
           <button
             onClick={handleTest}
             disabled={testStatus === 'testing'}
-            className="glass-button px-4 py-2 flex items-center gap-2 disabled:opacity-50"
+            className="glass-button px-4 py-2 flex items-center gap-2 disabled:opacity-50 shrink-0"
           >
             {testStatus === 'testing' ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
-            Test Credentials
+            Test Connection
           </button>
           {testMessage && (
             <p className={`text-sm break-words ${testStatus === 'ok' ? 'text-accent-success' : 'text-accent-danger'}`}>{testMessage}</p>
           )}
         </div>
-
-        <div className="p-3 bg-accent-warning/10 border border-accent-warning/30 rounded-lg">
-          <p className="text-xs text-dark-300">
-            After an authentication failure (HTTP 403), uploads stop automatically to protect you from
-            Club Log's IP firewall. Fix your credentials and run Test Credentials to re-enable.
-          </p>
-        </div>
+        <p className="text-xs text-dark-300">
+          Test Connection checks the token and callsign in this form without uploading anything.
+          Press Save before uploads use them.
+        </p>
       </div>
     </div>
   );

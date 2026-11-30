@@ -4,7 +4,7 @@ using SDRLoggerPlus.Server.Services;
 
 namespace SDRLoggerPlus.Server.Controllers;
 
-public record ClubLogTestRequest(string? Email, string? Password, string? Callsign, string? ApiKey);
+public record ClubLogTestRequest(string? Token, string? Callsign);
 
 [ApiController]
 [Route("api/clublog")]
@@ -19,8 +19,8 @@ public class ClubLogController : ControllerBase
     }
 
     /// <summary>
-    /// Verify Club Log credentials (read-only check; a success also re-enables
-    /// uploads after an authentication block).
+    /// Verify the Club Log token and callsign (two read-only requests; a pass
+    /// also re-enables uploads after a refused-credentials block).
     /// </summary>
     [HttpPost("test")]
     [ProducesResponseType(typeof(object), StatusCodes.Status200OK)]
@@ -30,10 +30,8 @@ public class ClubLogController : ControllerBase
         // testing whatever was last saved.
         ClubLogSettings? probe = draft is null ? null : new ClubLogSettings
         {
-            Email = draft.Email,
-            Password = draft.Password,
+            Token = draft.Token,
             Callsign = draft.Callsign,
-            ApiKey = draft.ApiKey,
         };
         var (ok, message) = await _clubLog.TestAsync(probe, ct);
         return Ok(new { success = ok, message, blocked = _clubLog.IsBlocked });

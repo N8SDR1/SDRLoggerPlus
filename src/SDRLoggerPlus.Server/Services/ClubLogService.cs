@@ -1,4 +1,8 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using SDRLoggerPlus.Contracts.Models;
 using SDRLoggerPlus.Server.Core.Logging;
@@ -6,65 +10,86 @@ using SDRLoggerPlus.Server.Core.Logging;
 namespace SDRLoggerPlus.Server.Services;
 
 /// <summary>
-/// Club Log real-time QSO upload (SDRLogger+ port).
+/// Club Log real-time QSO upload over the REST API (https://clublog.org/api/v1).
 ///
-/// Uses realtime.php for per-QSO uploads ONLY — putlogs.php is for bulk ADIF
-/// imports, and calling it repeatedly for single QSOs triggers automatic IP
-/// blocking by Club Log. On HTTP 403 (or "Login rejected") a blocked flag stops
-/// ALL further uploads until the user re-saves credentials (one-strike rule —
-/// repeated 403s from one IP get firewalled by Club Log).
-/// API details: https://clublog.freshdesk.com/support/solutions/articles/54906
+/// The operator creates a personal token in Club Log → Settings → API and pastes it here; every
+/// request carries it as "Authorization: Bearer". No Club Log password, email or developer
+/// application key is involved — Club Log's docs say a program should not ask for the password.
+///
+/// Each new contact is one POST /api/v1/qso (Club Log: "Use this call when a contact has just
+/// been made"). Its reply is JSON: 201 created / 200 duplicate / 200 updated, or an error body
+/// {"error":{"code","message"}} with 401 (token not accepted), 403 (callsign not on the token's
+/// account), 422 (contact refused), 429 (account limit; wait Retry-After).
+///
+/// 401 and 403 cannot be fixed by sending again, and Club Log blocks an IP that keeps sending
+/// refused requests. So either one trips a persisted block that stops every upload until the
+/// operator changes the token or callsign in Settings (or a credential test passes).
+///
+/// Docs: clublog.org/support/knowledgebase/rest-api/ (getting-started, how-to-upload-qsos-in-real-time,
+/// ip-address-bans, excessive-api-usage).
 /// </summary>
 public class ClubLogService
 {
+    public const string ApiBase = "https://clublog.org/api/v1";
+
+    private static readonly Regex CallsignShape = new("^[A-Z0-9/]+$", RegexOptions.Compiled);
+
     private readonly ISettingsService _settingsService;
     private readonly HttpClient _http;
     private readonly ILogger<ClubLogService> _logger;
     private readonly Qsl.QslBlockStateStore? _blockStore;
+    private readonly TimeProvider _time;
     private volatile bool _blocked;
+    private long _rateLimitedUntilTicks; // UTC ticks; 0 = not limited
 
     public ClubLogService(ISettingsService settingsService, HttpClient http, ILogger<ClubLogService> logger,
-        Qsl.QslBlockStateStore? blockStore = null)
+        Qsl.QslBlockStateStore? blockStore = null, TimeProvider? time = null)
     {
         _settingsService = settingsService;
         _http = http;
         _logger = logger;
         _blockStore = blockStore;
+        _time = time ?? TimeProvider.System;
 
-        // The block must survive a restart. It used to be process state only,
-        // so restarting the app re-armed uploads against credentials Club Log
-        // had already rejected — and repeating rejected POSTs is precisely what
-        // gets an IP firewalled.
+        // The block survives a restart: restarting must not re-arm uploads against a token or
+        // callsign Club Log has already refused.
         if (_blockStore?.Load().ClubLogBlockedUtc is { } blockedAt)
         {
             _blocked = true;
             _logger.LogWarning(
-                "Club Log uploads remain disabled from a previous authentication failure at {BlockedUtc}. " +
-                "Re-save Club Log credentials in Settings to clear it.", blockedAt);
+                "Club Log uploads remain paused after Club Log refused the token or callsign at {BlockedUtc}. " +
+                "Change the Club Log token or callsign in Settings to clear it.", blockedAt);
         }
     }
 
     public bool IsBlocked => _blocked;
 
-    /// <summary>Clears the auth-failure block (called when credentials are re-saved).</summary>
+    /// <summary>Clears the refused-credentials block (token or callsign changed, or a test passed).</summary>
     public void ResetBlock()
     {
         _blocked = false;
         _blockStore?.Save(new Qsl.QslBlockState());
     }
 
-    /// <summary>Trips the one-strike block and persists it.</summary>
     private void Block(string reason)
     {
         _blocked = true;
         _blockStore?.Save(new Qsl.QslBlockState
         {
-            ClubLogBlockedUtc = DateTime.UtcNow,
+            ClubLogBlockedUtc = _time.GetUtcNow().UtcDateTime,
             ClubLogReason = reason,
         });
     }
 
-    /// <summary>Single-record ADIF string for realtime.php.</summary>
+    /// <summary>The callsign Club Log is told this log belongs to: the Club Log override, else the station call.</summary>
+    internal static string ResolveCallsign(ClubLogSettings clubLog, UserSettings saved) =>
+        (!string.IsNullOrWhiteSpace(clubLog.Callsign) ? clubLog.Callsign : saved.Station?.Callsign ?? "")
+            .Trim().ToUpperInvariant();
+
+    /// <summary>
+    /// The contact as a single ADIF record, sent in the "adif" field of POST /api/v1/qso
+    /// (Club Log accepts either named fields or "an ADIF record as a single string").
+    /// </summary>
     public static string BuildAdif(Qso qso, string stationCallsign)
     {
         static string Field(string name, string? value) =>
@@ -78,171 +103,239 @@ public class ClubLogService
         sb.Append(Field("QSO_DATE", utc.ToString("yyyyMMdd")));
         sb.Append(Field("TIME_ON", utc.ToString("HHmmss")));
         sb.Append(Field("BAND", qso.Band));
-        sb.Append(Field("MODE", qso.Mode));
+        sb.Append(Field("MODE", AdifService.ToAdifExportMode(qso.Mode)));
         // Qso.Frequency is kHz; ADIF FREQ is MHz.
         sb.Append(Field("FREQ", qso.Frequency is > 0
             ? (qso.Frequency.Value / 1000.0).ToString("F6", System.Globalization.CultureInfo.InvariantCulture) : null));
         sb.Append(Field("RST_SENT", qso.RstSent));
         sb.Append(Field("RST_RCVD", qso.RstRcvd));
+        sb.Append(Field("GRIDSQUARE", qso.Grid));
         sb.Append("<EOR>");
         return sb.ToString();
     }
 
+    // ── Credential test ─────────────────────────────────────────────────────────────────────
+
     /// <summary>
-    /// Verifies credentials via getlotwstate.php — a safe read-only endpoint
-    /// (200 = valid, 403 = refused). NEVER test via realtime.php: repeated
-    /// failed POSTs trigger Club Log's reactive IP firewall. A successful test
-    /// clears the one-strike block.
+    /// Checks the token and the callsign with two read-only requests:
+    ///  1. GET /dxcc/lookup?call=… — Club Log's recommended first request; 401 = token not accepted.
+    ///  2. GET /logs/{callsign}/qsos — 403 = the callsign isn't on the account that owns the token.
+    /// Nothing is written. A full pass clears the upload block.
     /// </summary>
-    /// <param name="draft">
-    /// Values currently in the settings form. When set, these are what gets
-    /// tested — not the last saved copy — so the reply matches what the
-    /// operator just typed. Null uses the saved settings.
-    /// </param>
+    /// <param name="draft">The values in the settings form, so the reply matches what was just
+    /// typed. Null tests the saved settings.</param>
     public async Task<(bool Ok, string Message)> TestAsync(ClubLogSettings? draft = null, CancellationToken ct = default)
     {
         var saved = await _settingsService.GetSettingsAsync();
         var settings = draft ?? saved.ClubLog;
-        var apiKey = settings.ApiKey?.Trim();
-        var email = settings.Email?.Trim();
-        var password = settings.Password?.Trim();
-        if (string.IsNullOrWhiteSpace(apiKey))
-            return (false, "Enter your Club Log application key first");
-        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
-            return (false, "Enter your Club Log email and application password first");
+        var token = settings.Token?.Trim();
+        if (string.IsNullOrEmpty(token))
+            return (false, "Paste your Club Log token first. Create one in Club Log → Settings → API.");
 
-        var callsign = !string.IsNullOrWhiteSpace(settings.Callsign) ? settings.Callsign!.Trim() : saved.Station?.Callsign ?? "";
-        if (string.IsNullOrWhiteSpace(callsign))
-            return (false, "Set your callsign first");
+        var callsign = ResolveCallsign(settings, saved);
+        if (callsign.Length == 0)
+            return (false, "Set your callsign first (here, or in Station settings).");
+        if (!CallsignShape.IsMatch(callsign))
+            return (false, $"\"{callsign}\" isn't a callsign Club Log can use — letters, digits and / only.");
 
         try
         {
-            var url = $"https://clublog.org/getlotwstate.php?api={Uri.EscapeDataString(apiKey)}" +
-                      $"&email={Uri.EscapeDataString(email)}&password={Uri.EscapeDataString(password)}" +
-                      $"&callsign={Uri.EscapeDataString(callsign)}";
-            var response = await _http.GetAsync(url, ct);
-            if (response.IsSuccessStatusCode)
+            using (var lookup = await SendAsync(HttpMethod.Get,
+                       $"{ApiBase}/dxcc/lookup?call={Uri.EscapeDataString(callsign)}", token, null, ct))
             {
-                ResetBlock();
-                return (true, $"Club Log credentials verified for {callsign}.");
+                if (!lookup.IsSuccessStatusCode)
+                    return (false, await DescribeFailureAsync(lookup, callsign, token, ct));
             }
 
-            var body = await response.Content.ReadAsStringAsync(ct);
-            var message = FormatRejection((int)response.StatusCode, body, password, apiKey);
-            _logger.LogInformation("Club Log credential test failed: {Message}", message);
-            return (false, message);
+            // Callsigns go in the path as they stand, slash included (Club Log: "Do not replace
+            // the slash with %2F").
+            using var log = await SendAsync(HttpMethod.Get, $"{ApiBase}/logs/{callsign}/qsos", token, null, ct);
+            if (log.IsSuccessStatusCode)
+            {
+                ResetBlock();
+                return (true, $"Club Log accepted the token, and {callsign} is on that account.");
+            }
+            if (log.StatusCode == HttpStatusCode.NotFound)
+            {
+                var (_, message) = await ReadErrorAsync(log, token, ct);
+                return (true, $"Club Log accepted the token. It has no log for {callsign} yet" +
+                              (message is null ? "" : $" ({message})") +
+                              " — the first upload will create it, or say if the callsign isn't on your account.");
+            }
+            return (false, await DescribeFailureAsync(log, callsign, token, ct));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return (false, $"Club Log test failed: {ex.Message}");
+            return (false, $"Couldn't reach Club Log: {ex.Message}");
         }
     }
 
-    /// <summary>
-    /// Club Log's body is the actual reason when they send one (callsign not
-    /// on the account, login rejected, invalid API key). A stock "403 Forbidden"
-    /// page from their proxy has no reason, so say what to check instead of
-    /// repeating that page.
-    /// </summary>
-    internal static string FormatRejection(int statusCode, string? body, string? password, string? apiKey)
-    {
-        var detail = SummarizeBody(body);
-        detail = SecretScrubber.Redact(detail, password, apiKey) ?? "";
-        detail = SecretScrubber.Head(detail, 180).Trim();
-        if (string.IsNullOrEmpty(detail) || IsGenericStatusPage(detail))
-            return $"Club Log refused the login (HTTP {statusCode}). Use an application password from Club Log → Settings → App Passwords (not the website sign-in password), a callsign on that account, and the application key issued for this program.";
-        return $"Club Log rejected the request (HTTP {statusCode}): {detail}";
-    }
+    // ── Upload ──────────────────────────────────────────────────────────────────────────────
 
-    private static bool IsGenericStatusPage(string detail)
-    {
-        var generic = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "400", "401", "403", "404", "500", "forbidden", "unauthorized",
-            "not", "found", "error", "http", "nginx", "apache", "cloudflare",
-        };
-        var tokens = detail.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return tokens.Length > 0 && tokens.All(t => generic.Contains(t.TrimEnd('.', ':', '-')));
-    }
-
-    private static string SummarizeBody(string? body)
-    {
-        if (string.IsNullOrWhiteSpace(body)) return "";
-        var text = Regex.Replace(body, "<[^>]+>", " ");
-        return Regex.Replace(text, @"\s+", " ").Trim();
-    }
-
-    /// <summary>Uploads one QSO. Returns (success, errorMessage).</summary>
+    /// <summary>Uploads one QSO with POST /api/v1/qso.</summary>
     public async Task<QslUploadResult> UploadQsoAsync(Qso qso, CancellationToken ct = default)
     {
         if (_blocked)
             return QslUploadResult.Fail(QslFailureKind.Auth,
-                "Club Log uploads disabled — authentication failed previously; re-save credentials in Settings");
+                "Club Log uploads paused — Club Log refused the token or callsign. Fix it in Settings → Web Logbooks → Club Log.");
 
-        var settings = (await _settingsService.GetSettingsAsync()).ClubLog;
+        var saved = await _settingsService.GetSettingsAsync();
+        var settings = saved.ClubLog;
         if (!settings.Enabled)
             return QslUploadResult.NotConfigured("Club Log upload not enabled");
-        if (string.IsNullOrWhiteSpace(settings.ApiKey))
-            return QslUploadResult.NotConfigured("Club Log application key not configured");
-        if (string.IsNullOrWhiteSpace(settings.Email) || string.IsNullOrWhiteSpace(settings.Password))
-            return QslUploadResult.NotConfigured("Club Log credentials not configured");
-
-        var station = (await _settingsService.GetSettingsAsync()).Station;
-        var callsign = !string.IsNullOrWhiteSpace(settings.Callsign) ? settings.Callsign! : station.Callsign ?? "";
-        if (string.IsNullOrWhiteSpace(callsign))
+        var token = settings.Token?.Trim();
+        if (string.IsNullOrEmpty(token))
+            return QslUploadResult.NotConfigured("Club Log token not set");
+        var callsign = ResolveCallsign(settings, saved);
+        if (callsign.Length == 0)
             return QslUploadResult.NotConfigured("No callsign configured");
+
+        var limitedUntil = new DateTime(Interlocked.Read(ref _rateLimitedUntilTicks), DateTimeKind.Utc);
+        if (_time.GetUtcNow().UtcDateTime < limitedUntil)
+            return QslUploadResult.Fail(QslFailureKind.Temporary,
+                $"Club Log: account request limit reached — not sending until {limitedUntil:HH:mm:ss}Z");
 
         try
         {
-            var adif = BuildAdif(qso, callsign);
             _logger.LogInformation("Club Log: uploading {Call} {Band} {Mode}", qso.Callsign, qso.Band, qso.Mode);
-
-            var response = await _http.PostAsync("https://clublog.org/realtime.php",
-                new FormUrlEncodedContent(new Dictionary<string, string>
-                {
-                    ["api"] = settings.ApiKey!.Trim(),
-                    ["email"] = settings.Email!,
-                    ["password"] = settings.Password!,
-                    ["callsign"] = callsign,
-                    ["adif"] = adif,
-                }), ct);
-
-            var body = (await response.Content.ReadAsStringAsync(ct)).Trim();
-            // Classify against the raw body and report the redacted one. Masking
-            // before classification would let a credential that happens to
-            // contain a marker word change how the response is interpreted.
-            var safeBody = SecretScrubber.Redact(body, settings.Password, settings.ApiKey)!;
-            _logger.LogDebug("Club Log: HTTP {Status} — {Body}", (int)response.StatusCode, SecretScrubber.Head(safeBody, 200));
-
-            if (response.StatusCode == System.Net.HttpStatusCode.Forbidden || body.StartsWith("Login rejected"))
-            {
-                // One-strike: stop everything until credentials change, and
-                // remember it across restarts.
-                Block($"HTTP {(int)response.StatusCode}: {SecretScrubber.Head(safeBody, 120)}");
-                _logger.LogWarning("Club Log: 403 — all uploads disabled to prevent IP firewall ban");
-                return QslUploadResult.Fail(QslFailureKind.Auth,
-                    "Club Log: authentication failed (403) — uploads disabled to prevent an IP ban. Re-check credentials in Settings.");
-            }
-            if (response.StatusCode == System.Net.HttpStatusCode.BadRequest)
-                return QslUploadResult.Fail(QslFailureKind.Rejected,
-                    $"Club Log: QSO rejected — {SecretScrubber.Head(safeBody, 200)}");
-            if ((int)response.StatusCode >= 500)
-                return QslUploadResult.Fail(QslFailureKind.Temporary, "Club Log: server error — try again later");
-
-            if (Regex.IsMatch(body, @"\bOK\b") || Regex.IsMatch(body, @"\bDupe\b") || body.Contains("Updated QSO"))
-                return QslUploadResult.Success();
-
-            // An unrecognised body is classified Rejected, not Temporary. The
-            // POST may well have been accepted, and re-sending something Club
-            // Log already acted on is exactly the repetition its IP firewall
-            // watches for. A human should look instead.
-            return QslUploadResult.Fail(QslFailureKind.Rejected,
-                $"Club Log: unexpected response — {SecretScrubber.Head(safeBody, 200)}");
+            var payload = new { call = callsign, adif = BuildAdif(qso, callsign) };
+            using var response = await SendAsync(HttpMethod.Post, $"{ApiBase}/qso", token, payload, ct);
+            return await ClassifyUploadAsync(response, callsign, token, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Club Log upload failed");
             return QslUploadResult.Fail(QslFailureKind.Temporary, $"Club Log upload failed: {ex.Message}");
         }
+    }
+
+    private async Task<QslUploadResult> ClassifyUploadAsync(
+        HttpResponseMessage response, string callsign, string token, CancellationToken ct)
+    {
+        var status = (int)response.StatusCode;
+
+        if (response.IsSuccessStatusCode)
+        {
+            var body = await ReadBodyAsync(response, token, ct);
+            var reply = ParseObject(body);
+            var outcome = reply is { } r ? GetString(r, "status") : null;
+            if (outcome is "created" or "duplicate" or "updated")
+            {
+                var warning = reply is { } w ? GetString(w, "warning") : null;
+                if (!string.IsNullOrEmpty(warning))
+                    _logger.LogInformation("Club Log accepted the QSO with a note: {Warning}", warning);
+                return QslUploadResult.Success();
+            }
+            // A success code with a body we can't read. Club Log may well have stored it, and
+            // sending it again is the repetition its firewall watches for — a human should look.
+            return QslUploadResult.Fail(QslFailureKind.Rejected,
+                $"Club Log: unexpected reply (HTTP {status}) — {SecretScrubber.Head(body, 200)}");
+        }
+
+        var (code, message) = await ReadErrorAsync(response, token, ct);
+        var detail = message ?? code ?? $"HTTP {status}";
+
+        switch (response.StatusCode)
+        {
+            case HttpStatusCode.Unauthorized:
+                Block($"HTTP 401: {detail}");
+                _logger.LogWarning("Club Log: token not accepted — uploads paused");
+                return QslUploadResult.Fail(QslFailureKind.Auth,
+                    $"Club Log didn't accept the token ({detail}). Uploads are paused — paste a new token in Settings.");
+            case HttpStatusCode.Forbidden:
+                Block($"HTTP 403: {detail}");
+                _logger.LogWarning("Club Log: callsign {Call} not on the token's account — uploads paused", callsign);
+                return QslUploadResult.Fail(QslFailureKind.Auth,
+                    $"Club Log: {callsign} isn't on the account that owns this token ({detail}). Uploads are paused.");
+            case HttpStatusCode.TooManyRequests:
+                var wait = RetryAfter(response) ?? TimeSpan.FromMinutes(1);
+                var until = _time.GetUtcNow().UtcDateTime + wait;
+                Interlocked.Exchange(ref _rateLimitedUntilTicks, until.Ticks);
+                return QslUploadResult.Fail(QslFailureKind.Temporary,
+                    $"Club Log: account request limit reached — not sending until {until:HH:mm:ss}Z");
+        }
+
+        if (status >= 500)
+            return QslUploadResult.Fail(QslFailureKind.Temporary, $"Club Log: server error (HTTP {status}) — try again later");
+
+        // 422 and any other 4xx: the request has to change before it is sent again.
+        return QslUploadResult.Fail(QslFailureKind.Rejected, $"Club Log refused the QSO: {detail}");
+    }
+
+    // ── HTTP helpers ────────────────────────────────────────────────────────────────────────
+
+    private Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, string token, object? json, CancellationToken ct)
+    {
+        var request = new HttpRequestMessage(method, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        if (json != null) request.Content = JsonContent.Create(json);
+        return _http.SendAsync(request, ct);
+    }
+
+    /// <summary>A failed test request in words, with Club Log's own message kept.</summary>
+    private static async Task<string> DescribeFailureAsync(HttpResponseMessage response, string callsign, string token, CancellationToken ct)
+    {
+        var status = (int)response.StatusCode;
+        var (code, message) = await ReadErrorAsync(response, token, ct);
+        var said = message ?? code;
+        var clubLogSays = said is null ? "" : $" Club Log says: {said}";
+        return response.StatusCode switch
+        {
+            HttpStatusCode.Unauthorized =>
+                $"Club Log didn't accept the token (HTTP 401).{clubLogSays} Copy it again exactly, or create a new one in Club Log → Settings → API.",
+            HttpStatusCode.Forbidden =>
+                $"The token works, but {callsign} isn't on the Club Log account that owns it (HTTP 403).{clubLogSays}",
+            HttpStatusCode.TooManyRequests =>
+                $"Club Log's request limit for your account has been reached (HTTP 429). Wait a while and try again.{clubLogSays}",
+            _ => $"Club Log refused the request (HTTP {status}).{clubLogSays}",
+        };
+    }
+
+    /// <summary>Club Log's error body: {"error":{"code":"…","message":"…"}}. Both null if it isn't one.</summary>
+    private static async Task<(string? Code, string? Message)> ReadErrorAsync(HttpResponseMessage response, string token, CancellationToken ct)
+    {
+        var body = await ReadBodyAsync(response, token, ct);
+        if (ParseObject(body) is { } root
+            && root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
+        {
+            return (GetString(error, "code"), GetString(error, "message"));
+        }
+        return (null, null);
+    }
+
+    /// <summary>The response body, with the token masked in case it is ever quoted back.</summary>
+    private static async Task<string> ReadBodyAsync(HttpResponseMessage response, string token, CancellationToken ct)
+    {
+        var body = (await response.Content.ReadAsStringAsync(ct)).Trim();
+        return SecretScrubber.Redact(body, token) ?? "";
+    }
+
+    private static JsonElement? ParseObject(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            return doc.RootElement.ValueKind == JsonValueKind.Object ? doc.RootElement.Clone() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string? GetString(JsonElement obj, string name) =>
+        obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private TimeSpan? RetryAfter(HttpResponseMessage response)
+    {
+        var header = response.Headers.RetryAfter;
+        if (header?.Delta is { } delta) return delta;
+        if (header?.Date is { } date)
+        {
+            var wait = date - _time.GetUtcNow();
+            return wait > TimeSpan.Zero ? wait : TimeSpan.Zero;
+        }
+        return null;
     }
 }

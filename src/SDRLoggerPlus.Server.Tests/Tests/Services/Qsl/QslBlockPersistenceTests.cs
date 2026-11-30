@@ -72,6 +72,7 @@ public class QslBlockStateStoreTests : IDisposable
 [Trait("Category", "Unit")]
 public class ClubLogBlockPersistenceTests : IDisposable
 {
+    private const string ClubLogCreated = "{\"status\":\"created\",\"qsoid\":1}";
     private readonly string _dir;
     private readonly QslBlockStateStore _store;
 
@@ -92,7 +93,7 @@ public class ClubLogBlockPersistenceTests : IDisposable
         var settings = new UserSettings
         {
             Station = { Callsign = "N9BC" },
-            ClubLog = { Enabled = true, ApiKey = "key", Email = "a@b.c", Password = "pw" },
+            ClubLog = { Enabled = true, Token = "cl_test" },
         };
         var mock = new Mock<ISettingsService>();
         mock.Setup(s => s.GetSettingsAsync(It.IsAny<string>())).ReturnsAsync(settings);
@@ -123,9 +124,9 @@ public class ClubLogBlockPersistenceTests : IDisposable
     };
 
     [Fact]
-    public async Task A403BlocksAndPersists()
+    public async Task A401BlocksAndPersists()
     {
-        var service = Service(RespondingWith(HttpStatusCode.Forbidden, "Login rejected"));
+        var service = Service(RespondingWith(HttpStatusCode.Unauthorized, "{\"error\":{\"code\":\"unauthorized\",\"message\":\"Token not recognised\",\"details\":null}}"));
 
         var result = await service.UploadQsoAsync(MakeQso());
 
@@ -141,9 +142,9 @@ public class ClubLogBlockPersistenceTests : IDisposable
         // The bug this fixes: the block was process state, so restarting the
         // app re-armed uploads against credentials Club Log had already
         // rejected — and repeating rejected POSTs is what gets an IP banned.
-        await Service(RespondingWith(HttpStatusCode.Forbidden, "Login rejected")).UploadQsoAsync(MakeQso());
+        await Service(RespondingWith(HttpStatusCode.Unauthorized, "{\"error\":{\"code\":\"unauthorized\",\"message\":\"Token not recognised\",\"details\":null}}")).UploadQsoAsync(MakeQso());
 
-        var afterRestart = Service(RespondingWith(HttpStatusCode.OK, "OK"));
+        var afterRestart = Service(RespondingWith(HttpStatusCode.Created, ClubLogCreated));
 
         afterRestart.IsBlocked.Should().BeTrue();
         var result = await afterRestart.UploadQsoAsync(MakeQso());
@@ -154,14 +155,14 @@ public class ClubLogBlockPersistenceTests : IDisposable
     [Fact]
     public async Task ResetBlockClearsThePersistedState()
     {
-        var service = Service(RespondingWith(HttpStatusCode.Forbidden, "Login rejected"));
+        var service = Service(RespondingWith(HttpStatusCode.Unauthorized, "{\"error\":{\"code\":\"unauthorized\",\"message\":\"Token not recognised\",\"details\":null}}"));
         await service.UploadQsoAsync(MakeQso());
 
         service.ResetBlock();
 
         service.IsBlocked.Should().BeFalse();
         _store.Load().ClubLogBlockedUtc.Should().BeNull();
-        Service(RespondingWith(HttpStatusCode.OK, "OK")).IsBlocked.Should().BeFalse(
+        Service(RespondingWith(HttpStatusCode.Created, ClubLogCreated)).IsBlocked.Should().BeFalse(
             "a fresh start after a reset must not resurrect the block");
     }
 
@@ -173,7 +174,7 @@ public class ClubLogBlockPersistenceTests : IDisposable
         var result = await service.UploadQsoAsync(MakeQso());
 
         result.Kind.Should().Be(QslFailureKind.Temporary);
-        service.IsBlocked.Should().BeFalse("a 503 is Club Log's problem, not a credential problem");
+        service.IsBlocked.Should().BeFalse("a 503 is Club Log's problem, not a token problem");
         _store.Load().ClubLogBlockedUtc.Should().BeNull();
     }
 
@@ -183,7 +184,7 @@ public class ClubLogBlockPersistenceTests : IDisposable
         var settings = new UserSettings { ClubLog = { Enabled = false } };
         var mock = new Mock<ISettingsService>();
         mock.Setup(s => s.GetSettingsAsync(It.IsAny<string>())).ReturnsAsync(settings);
-        var service = new ClubLogService(mock.Object, RespondingWith(HttpStatusCode.OK, "OK"),
+        var service = new ClubLogService(mock.Object, RespondingWith(HttpStatusCode.Created, ClubLogCreated),
             NullLogger<ClubLogService>.Instance, _store);
 
         var result = await service.UploadQsoAsync(MakeQso());
@@ -195,7 +196,8 @@ public class ClubLogBlockPersistenceTests : IDisposable
     [Fact]
     public async Task AnUnparseableBodyIsRejectedNotTemporary()
     {
-        // Club Log may already have accepted the POST; re-sending is exactly
+        // A success code with a body that isn't Club Log's JSON (a proxy page,
+        // say). Club Log may already have stored the QSO; re-sending is exactly
         // the repetition its firewall watches for.
         var service = Service(RespondingWith(HttpStatusCode.OK, "<html>maintenance</html>"));
 
@@ -208,7 +210,7 @@ public class ClubLogBlockPersistenceTests : IDisposable
     public async Task WorksWithoutAStore()
     {
         // The store is optional so existing construction sites keep working.
-        var service = new ClubLogService(Settings().Object, RespondingWith(HttpStatusCode.OK, "OK"),
+        var service = new ClubLogService(Settings().Object, RespondingWith(HttpStatusCode.Created, ClubLogCreated),
             NullLogger<ClubLogService>.Instance);
 
         (await service.UploadQsoAsync(MakeQso())).Ok.Should().BeTrue();

@@ -299,6 +299,13 @@ builder.Services.AddSingleton(sp => new SDRLoggerPlus.Server.Services.Qsl.QslBlo
         Path.GetDirectoryName(sp.GetRequiredService<IUserConfigService>().GetConfigPath())!,
         "qsl-block-state.json")));
 
+// Club Log REST API. A named client so it carries its own timeout and identifies the program
+// (Club Log's recent-requests table in Settings → API shows what called it).
+builder.Services.AddHttpClient("ClubLog", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("SDRLoggerPlus/2");
+});
 builder.Services.AddSingleton<ClubLogService>(sp =>
     new ClubLogService(
         sp.GetRequiredService<ISettingsService>(),

@@ -392,20 +392,16 @@ public class ClubLogSettings
     [BsonElement("enabled")]
     public bool Enabled { get; set; }
 
-    [BsonElement("email")]
-    public string? Email { get; set; } = string.Empty;
-
-    [BsonElement("password")]
-    public string? Password { get; set; } = string.Empty;
-
-    // Defaults to the station callsign when empty
+    // Defaults to the station callsign when empty. Must be a callsign on the
+    // Club Log account that owns the token.
     [BsonElement("callsign")]
     public string? Callsign { get; set; } = string.Empty;
 
-    // Club Log application key — issued to application authors on request
-    // (clublog.freshdesk.com article 54906); user-supplied.
-    [BsonElement("apiKey")]
-    public string? ApiKey { get; set; } = string.Empty;
+    // Personal REST API token ("cl_…") the operator creates in Club Log →
+    // Settings → API. Replaces the old email + password + application key,
+    // which this program no longer asks for or stores.
+    [BsonElement("token")]
+    public string? Token { get; set; } = string.Empty;
 }
 
 public class HrdLogSettings

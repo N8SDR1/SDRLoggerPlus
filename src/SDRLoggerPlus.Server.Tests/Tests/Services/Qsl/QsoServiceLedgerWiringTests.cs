@@ -83,7 +83,7 @@ public class QsoServiceLedgerWiringTests : IDisposable
         var settings = new UserSettings
         {
             Station = { Callsign = "N9BC" },
-            ClubLog = { Enabled = clubLogEnabled, ApiKey = "key", Email = "a@b.c", Password = "pw" },
+            ClubLog = { Enabled = clubLogEnabled, Token = "cl_test" },
         };
         var mock = new Mock<ISettingsService>();
         mock.Setup(s => s.GetSettingsAsync(It.IsAny<string>())).ReturnsAsync(settings);
@@ -125,7 +125,7 @@ public class QsoServiceLedgerWiringTests : IDisposable
     [Fact]
     public async Task ASuccessfulUploadReachesTheLedgerThroughItsOwnScope()
     {
-        var service = BuildService(clubLogEnabled: true, HttpStatusCode.OK, "OK");
+        var service = BuildService(clubLogEnabled: true, HttpStatusCode.Created, "{\"status\":\"created\",\"qsoid\":1}");
 
         var created = await service.CreateAsync(NewQso());
 
@@ -152,7 +152,7 @@ public class QsoServiceLedgerWiringTests : IDisposable
     [Fact]
     public async Task ADisabledServiceLeavesTheQsoUntracked()
     {
-        var service = BuildService(clubLogEnabled: false, HttpStatusCode.OK, "OK");
+        var service = BuildService(clubLogEnabled: false, HttpStatusCode.Created, "{\"status\":\"created\",\"qsoid\":1}");
 
         var created = await service.CreateAsync(NewQso());
 
@@ -192,7 +192,7 @@ public class QsoServiceLedgerWiringTests : IDisposable
     {
         // The scope factory is optional so existing construction sites (and
         // older tests) keep compiling; the QSO must still be created.
-        var clubLog = new ClubLogService(SettingsWith(true), RespondingWith(HttpStatusCode.OK, "OK"),
+        var clubLog = new ClubLogService(SettingsWith(true), RespondingWith(HttpStatusCode.Created, "{\"status\":\"created\",\"qsoid\":1}"),
             NullLogger<ClubLogService>.Instance);
         var service = new QsoService(
             _repository, Hub(),

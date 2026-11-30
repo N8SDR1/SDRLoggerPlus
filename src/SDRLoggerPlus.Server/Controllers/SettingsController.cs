@@ -23,13 +23,13 @@ public class SettingsController : ControllerBase
     }
 
     /// <summary>
-    /// Clear Club Log's persisted one-strike auth block when its credentials
-    /// change. The block stops all uploads after a single 403 (repeating
-    /// failed POSTs triggers Club Log's IP firewall) and, being persisted, it
-    /// survives restarts — so saving corrected credentials must be a way out,
-    /// or the operator is stuck until they happen to press "Test".
-    /// Changed-credentials-only: re-saving unrelated settings while still
-    /// blocked must NOT re-arm uploads against known-bad credentials.
+    /// Clear Club Log's persisted block when its token or callsign changes.
+    /// The block stops all uploads after Club Log refuses the token (401) or
+    /// the callsign (403) — repeating refused requests gets an IP blocked —
+    /// and, being persisted, it survives restarts. So saving a corrected token
+    /// or callsign must be a way out, or the operator is stuck until they
+    /// happen to press "Test". Changed-only: re-saving unrelated settings
+    /// while still blocked must NOT re-arm uploads against a refused token.
     /// </summary>
     private void ResetClubLogBlockIfCredentialsChanged(UserSettings existing, UserSettings incoming)
     {
@@ -37,15 +37,13 @@ public class SettingsController : ControllerBase
 
         var before = existing.ClubLog;
         var after = incoming.ClubLog;
-        var changed = before.Email != after.Email
-                      || before.Password != after.Password
-                      || before.ApiKey != after.ApiKey
+        var changed = before.Token != after.Token
                       || before.Callsign != after.Callsign;
 
         if (changed)
         {
             _clubLog.ResetBlock();
-            _logger.LogInformation("Club Log credentials changed — upload block cleared");
+            _logger.LogInformation("Club Log token or callsign changed — upload block cleared");
         }
     }
 
