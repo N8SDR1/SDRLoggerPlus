@@ -3,6 +3,28 @@
 All notable changes to SDRLoggerPlus v2 are recorded here.
 This file is bundled with the app and shown in About → Changelog.
 
+## 2026-11-30 — v2.15.11 "Deneb"
+
+**Club Log works again, now with a Club Log token. SSB spots set the right sideband.**
+
+### Changed — Club Log connects with a token (action needed)
+Club Log now connects logging programs with a personal **token** instead of your email and password. The old connection's **Test Credentials** answered "HTTP 403" even when everything was entered correctly (#64). Uploads now go through Club Log's current API.
+
+To set it up once:
+1. Sign in at clublog.org and open **Settings → API**.
+2. Give the token a label such as SDRLogger+, leave **Test mode** unticked, and click **Create token**.
+3. Club Log shows the token **once**. Copy it, paste it into **Settings → Web Logbooks → Club Log → Token**, and press **Save**.
+
+**Test Connection** checks the token and that your callsign is on that Club Log account, without uploading anything, and shows Club Log's own reply. The email, application password and application key boxes are gone; the old values are removed the next time you save settings. If Club Log upload was on, the Club Log tab shows a notice until a token is entered, and nothing is sent until then.
+
+If Club Log refuses the token or the callsign, uploads **pause**, because Club Log blocks addresses that keep sending refused requests. Saving a new token or callsign, or a passing test, resumes them. A contact Club Log refuses shows Club Log's reason on its **C** badge in Log History. If your account reaches Club Log's request limit, sending waits for the time Club Log gives.
+
+### Fixed — SSB spots on 40m and below set LSB in Log Entry
+Clicking an SSB spot below 10 MHz tuned the radio to LSB, but Log Entry's **Mode** box could still show USB, so the contact was logged as USB (#77). The Mode box now uses the same rule as the radio: LSB below 10 MHz, USB from 10 MHz up.
+
+### Fixed — 60m SSB is USB
+60m phone is USB (required in the US, standard practice elsewhere), but an SSB spot or a blank mode on 60m set LSB. The radio and Log Entry now both use USB on 60m. flrig and FlexRadio rigs now also receive USB or LSB from an SSB spot instead of the bare "SSB" they can't use.
+
 ## 2026-11-28 — v2.15.10 "Deneb"
 
 **See each contact's frequency in Log History, and fill in contacts saved without one.**
