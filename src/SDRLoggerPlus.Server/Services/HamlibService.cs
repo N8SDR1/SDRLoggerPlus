@@ -481,7 +481,7 @@ public partial class HamlibService : BackgroundService
         // same as "SSB", so a spot with no mode never mis-sets the rig. (#59)
         var m = (appMode ?? "").Trim().ToUpperInvariant();
         if (m.Length == 0)
-            return frequencyHz > 0 && frequencyHz < 10_000_000 ? "LSB" : "USB";
+            return Rig.PhoneSideband.For(frequencyHz);
 
         switch (m)
         {
@@ -491,8 +491,8 @@ public partial class HamlibService : BackgroundService
             case "CWL":
                 return "CWR";
             case "SSB":
-                // Below 10 MHz convention is LSB, above is USB
-                return frequencyHz > 0 && frequencyHz < 10_000_000 ? "LSB" : "USB";
+                // LSB below 10 MHz, USB above and on 60 m (see PhoneSideband)
+                return Rig.PhoneSideband.For(frequencyHz);
             case "USB":
                 return "USB";
             case "LSB":

@@ -7,6 +7,7 @@ import { formatDupeWarning, MIN_CALLSIGN_LENGTH } from '../utils/dupeWarning';
 import { signalRService, setTciMetersCallback, clearTciMetersCallback, addSatStateCallback, removeSatStateCallback, type TciMetersEvent } from '../api/signalr';
 import { S9_DBM, DB_PER_S_UNIT } from '../utils/smeter';
 import { spotKhzToMhzString, spotKhzToHz, formMhzToStoredKhz, rigHzToStoredKhz, logEntryFrequencyMhz } from '../utils/frequency';
+import { phoneSideband, isBareSsb } from '../utils/sideband';
 import { useSignalR } from '../hooks/useSignalR';
 import { useAppStore } from '../store/appStore';
 import { activeLayoutRef, applyLayoutRef, layoutRefLabel, liveLayoutDiffersFromActive, saveLiveToActiveSlot } from '../layouts/applyLayout';
@@ -585,7 +586,14 @@ export function LogEntryPlugin() {
     if (selectedSpot) {
       const frequencyMhz = spotKhzToMhzString(selectedSpot.frequency);
       const band = getBandFromFrequency(spotKhzToHz(selectedSpot.frequency));
-      const mode = selectedSpot.mode ? normalizeMode(selectedSpot.mode) : formData.mode;
+      // A bare "SSB" spot gets its sideband from the frequency — the same rule the
+      // server used to set the radio — rather than always USB. Following can't
+      // correct a wrong value here: a radio already on that frequency and mode
+      // reports no change. (#77)
+      const spotHz = spotKhzToHz(selectedSpot.frequency);
+      const mode = isBareSsb(selectedSpot.mode)
+        ? phoneSideband(spotHz)
+        : selectedSpot.mode ? normalizeMode(selectedSpot.mode) : formData.mode;
       const park = selectedSpot.potaRef?.trim();
 
       setFormData(prev => {

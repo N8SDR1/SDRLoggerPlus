@@ -518,7 +518,9 @@ public class LogHub : Hub<ILogHubClient>
         //     offset on mode change that would shift the dial ±700 Hz if done after.
         if (!SatOwnsRig && _rigRegistry.ActiveTuner() is { } target)
         {
-            var mode = string.IsNullOrEmpty(evt.Mode) ? null : evt.Mode;
+            // A bare "SSB" becomes its sideband here, once, for every rig type — flrig and Flex
+            // have no "SSB" mode of their own, and Log Entry applies the same rule (#77).
+            var mode = string.IsNullOrEmpty(evt.Mode) ? null : PhoneSideband.Resolve(evt.Mode, frequencyHz);
             var tuned = await target.Backend.TuneAsync(target.RadioId, frequencyHz, mode);
             if (tuned)
             {
