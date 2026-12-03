@@ -195,13 +195,15 @@ public partial class AdifService : IAdifService
                     if (stampLogger)
                         Qrv.QsoRadioSourceStamp.ApplyWatchedImport(qso);
 
-                    // Mark as already synced to QRZ if requested (useful for QRZ exports)
+                    // "These QSOs are already in QRZ": the operator says every contact in the
+                    // file is on QRZ, whatever the file records. Without it, each contact keeps
+                    // the QRZ upload state its own record gave it (ApplyQrzUploadState).
                     if (markAsSyncedToQrz)
                     {
                         qso.QrzSyncStatus = SyncStatus.Synced;
-                        qso.QrzSyncedAt = DateTime.UtcNow;
-                        // Use a placeholder ID to indicate it came from QRZ import
-                        qso.QrzLogId = $"imported-{DateTime.UtcNow:yyyyMMddHHmmss}";
+                        qso.QrzSyncedAt ??= DateTime.UtcNow;
+                        // Placeholder when the file carried no QRZ log id.
+                        qso.QrzLogId ??= $"imported-{DateTime.UtcNow:yyyyMMddHHmmss}";
                     }
 
                     qsosToImport.Add(qso);
@@ -832,9 +834,12 @@ public partial class AdifService : IAdifService
             } : null
         };
 
+        ApplyQrzUploadState(qso, fields);
+
         // Store unmapped ADIF fields in AdifExtra
         var mappedFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
+            "qrzcom_qso_upload_status", "qrzcom_qso_upload_date", "app_qrzlog_logid",
             "call", "qso_date", "time_on", "time_off", "band", "mode", "freq",
             "rst_sent", "rst_rcvd", "name", "country", "gridsquare", "dxcc", "cont",
             "comment", "notes", "cqz", "ituz", "state", "cnty", "lat", "lon",
@@ -859,6 +864,34 @@ public partial class AdifService : IAdifService
         }
 
         return qso;
+    }
+
+    /// <summary>
+    /// Whether the record says the contact is already in the QRZ logbook (#78). Loggers write
+    /// ADIF QRZCOM_QSO_UPLOAD_STATUS (Y = uploaded, N = not uploaded, M = modified since upload)
+    /// and QRZCOM_QSO_UPLOAD_DATE; QRZ's own export carries APP_QRZLOG_LOGID. Nothing is
+    /// guessed: a record that says neither stays "not uploaded", so Push to QRZ still sends it.
+    /// </summary>
+    internal static void ApplyQrzUploadState(Qso qso, Dictionary<string, object> fields)
+    {
+        var status = GetStringField(fields, "qrzcom_qso_upload_status")?.Trim().ToUpperInvariant();
+        var logId = GetStringField(fields, "app_qrzlog_logid")?.Trim();
+        if (string.IsNullOrEmpty(logId) || !logId.All(char.IsAsciiDigit)) logId = null;
+        var uploadedOn = ParseDateField(GetStringField(fields, "qrzcom_qso_upload_date"));
+
+        var state = status switch
+        {
+            "Y" => SyncStatus.Synced,
+            "M" => SyncStatus.Modified,
+            "N" => SyncStatus.NotSynced,
+            // No status field: a QRZ log id means the record came out of QRZ itself.
+            _ => logId != null ? SyncStatus.Synced : SyncStatus.NotSynced,
+        };
+        if (state == SyncStatus.NotSynced) return;
+
+        qso.QrzSyncStatus = state;
+        qso.QrzLogId = logId ?? "imported-adif";
+        qso.QrzSyncedAt = uploadedOn is { } d ? DateTime.SpecifyKind(d, DateTimeKind.Utc) : null;
     }
 
     private void ExportQsoRecord(StringBuilder sb, Qso qso, string? stationCallsign)
@@ -982,6 +1015,20 @@ public partial class AdifService : IAdifService
                 AppendAdifField(sb, "APP_QRZLOG_STATUS", "C");
         }
 
+        // QRZ logbook upload state, from this log's own record of it, so another logger (or a
+        // re-import here) knows which contacts are already on QRZ (#78). Copies of these fields
+        // kept in AdifExtra by older imports are skipped below: they can be out of date.
+        AppendAdifField(sb, "QRZCOM_QSO_UPLOAD_STATUS", qso.QrzSyncStatus switch
+        {
+            SyncStatus.Synced => "Y",
+            SyncStatus.Modified => "M",
+            _ => "N",
+        });
+        if (qso.QrzSyncStatus != SyncStatus.NotSynced && qso.QrzSyncedAt is { } qrzSyncedAt)
+            AppendAdifField(sb, "QRZCOM_QSO_UPLOAD_DATE", qrzSyncedAt.ToUniversalTime().ToString("yyyyMMdd"));
+        if (!string.IsNullOrEmpty(qso.QrzLogId) && qso.QrzLogId.All(char.IsAsciiDigit))
+            AppendAdifField(sb, "APP_QRZLOG_LOGID", qso.QrzLogId);
+
         // Contest info
         if (qso.Contest != null)
         {
@@ -1018,6 +1065,8 @@ public partial class AdifService : IAdifService
                     continue;
                 if (qrzStatusEmitted && string.Equals(element.Name, "app_qrzlog_status", StringComparison.OrdinalIgnoreCase))
                     continue;
+                if (QrzUploadFields.Contains(element.Name))
+                    continue;
 
                 var value = element.Value?.ToString();
                 if (!string.IsNullOrEmpty(value))
@@ -1035,6 +1084,12 @@ public partial class AdifService : IAdifService
         if (string.IsNullOrEmpty(value)) return;
         sb.Append($"<{fieldName}:{value.Length}>{value}");
     }
+
+    /// <summary>QRZ upload-state fields; export writes them from the QSO itself, never from AdifExtra.</summary>
+    private static readonly HashSet<string> QrzUploadFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "qrzcom_qso_upload_status", "qrzcom_qso_upload_date", "app_qrzlog_logid",
+    };
 
     private static string? GetStringField(Dictionary<string, object> fields, string key)
     {

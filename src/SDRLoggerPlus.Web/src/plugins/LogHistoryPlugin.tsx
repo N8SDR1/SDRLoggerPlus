@@ -31,6 +31,8 @@ const RST_CW_DIGITAL = ['599', '589', '579', '569', '559', '549', '539', '529', 
 // somehow exceeded it would show a truncated view, which the banner under the
 // grid calls out rather than leaving it to look like QSOs went missing.
 const MAX_ROWS = 250000;
+// Push to QRZ asks before sending more than this many not-yet-uploaded QSOs (#78).
+const QRZ_PUSH_CONFIRM_THRESHOLD = 50;
 
 // Custom cell renderer for mode badges
 // QSL column — a green badge per confirmed channel (LoTW / eQSL / card).
@@ -234,6 +236,23 @@ export function LogHistoryPlugin() {
 
   const handleSyncToQrz = useCallback(async () => {
     if (isSyncing) return;
+    // A big backlog usually means an imported log that is already on QRZ (#78): sending it is
+    // harmless (QRZ refuses duplicates) but slow, and there is a one-click way to skip it.
+    try {
+      const { pending } = await api.getQrzPendingCount();
+      if (pending > QRZ_PUSH_CONFIRM_THRESHOLD) {
+        const ok = window.confirm(
+          `Send ${pending.toLocaleString()} QSOs to QRZ?\n\n` +
+          `These are contacts SDRLogger+ hasn't uploaded yet. If they're already in your QRZ logbook ` +
+          `(for example a log you imported), press Cancel and use Settings → Web Logbooks → QRZ.com → ` +
+          `"Mark all as already synced to QRZ" instead. QRZ would refuse them as duplicates anyway, ` +
+          `but sending them takes a while.`
+        );
+        if (!ok) return;
+      }
+    } catch {
+      // Count unavailable: push as before; the push itself reports what it sent.
+    }
     setIsSyncing(true);
     setQrzSyncProgress(null);
     try {
