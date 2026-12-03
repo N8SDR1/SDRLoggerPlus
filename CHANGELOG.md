@@ -3,6 +3,26 @@
 All notable changes to SDRLoggerPlus v2 are recorded here.
 This file is bundled with the app and shown in About → Changelog.
 
+## 2026-12-03 — v2.15.12 "Deneb"
+
+**Importing a log that's already on QRZ no longer makes Push to QRZ send all of it.**
+
+### Fixed — imported contacts keep their QRZ upload status (#78)
+An ADIF import marked every contact as not yet uploaded to QRZ, unless **These QSOs are already in QRZ** was ticked. Importing a log that was already on QRZ and pressing **Push to QRZ** then sent the whole log. QRZ refused the copies as duplicates, so nothing on QRZ changed, but it took a long time.
+
+Most loggers record in the ADIF file whether each contact was uploaded to QRZ, and SDRLogger+ now reads it:
+- **Uploaded**, or a QRZ log ID from QRZ's own export: marked as already on QRZ, so Push to QRZ skips it.
+- **Edited since upload**: Push to QRZ sends it again.
+- **Not uploaded**, or the file doesn't say: Push to QRZ sends it. Nothing is guessed.
+
+Ticking **These QSOs are already in QRZ** still marks the whole file as uploaded. **Settings → Web Logbooks → QRZ.com → Mark all as already synced to QRZ** does the same for contacts already in your log.
+
+### Changed — ADIF export includes the QRZ upload status
+Exported ADIF now records each contact's QRZ upload status, upload date and QRZ log ID, so another logger, or a later import here, knows which contacts are already on QRZ.
+
+### Changed — Push to QRZ asks before a big upload
+When more than 50 contacts are waiting, **Push to QRZ** says how many and asks before sending. If they're already in your QRZ logbook, press Cancel and use **Mark all as already synced to QRZ** instead.
+
 ## 2026-11-30 — v2.15.11 "Deneb"
 
 **Club Log works again, now with a Club Log token. SSB spots set the right sideband.**
