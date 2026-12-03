@@ -259,6 +259,41 @@ public class LiteQsoRepository : IQsoRepository
         return Task.FromResult(success);
     }
 
+    /// <summary>
+    /// Bulk ledger write for "mark all as already on Club Log". Same flag-preserving contract as
+    /// UpdateQslSyncAsync (no UpdatedAt bump, QRZ state untouched), but one checkpoint for the
+    /// whole batch rather than one per QSO — a first run marks the entire log.
+    ///
+    /// Nothing was attempted, so LastAttemptAt stays as it was, and SyncedAt keeps a real earlier
+    /// success date or stays empty: the log does not know when the operator's own upload happened.
+    /// </summary>
+    public Task<int> MarkAllQslSyncedAsync(string service, Func<Qso, bool> include)
+    {
+        var toMark = _context.Qsos.FindAll()
+            .Where(q => q.QslSync?.For(service)?.Status != SyncStatus.Synced && include(q))
+            .ToList();
+
+        foreach (var qso in toMark)
+        {
+            var ledger = qso.QslSync ??= new QslSyncLedger();
+            var entry = ledger.For(service) ?? new QslServiceSync();
+            entry.Status = SyncStatus.Synced;
+            entry.LastError = null;
+            entry.FailureKind = QslFailureKind.None;
+            entry.Attempts = 0;
+            ledger.Set(service, entry);
+        }
+
+        if (toMark.Count > 0)
+        {
+            _context.Qsos.Update(toMark);
+            // Bare Checkpoint, as in UpdateQslSyncAsync: the ledger feeds no award.
+            _context.Database.Checkpoint();
+        }
+
+        return Task.FromResult(toMark.Count);
+    }
+
     public Task<IEnumerable<Qso>> GetQslFailuresAsync(string service)
     {
         // Filtered in memory: the ledger is a nested document and LiteDB's

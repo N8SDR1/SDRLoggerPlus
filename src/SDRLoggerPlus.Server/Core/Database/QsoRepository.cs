@@ -66,6 +66,14 @@ public interface IQsoRepository
     /// </summary>
     Task<bool> UpdateQslSyncAsync(string id, QslSyncLedger ledger);
 
+    /// <summary>
+    /// Mark every QSO that <paramref name="include"/> accepts and whose ledger does not already
+    /// say Synced for <paramref name="service"/> as already on that service, without uploading.
+    /// For operators who put their log on the service another way (e.g. Club Log's own ADIF
+    /// upload). Writes only the ledger, like UpdateQslSyncAsync. Returns the number marked.
+    /// </summary>
+    Task<int> MarkAllQslSyncedAsync(string service, Func<Qso, bool> include);
+
     /// <summary>QSOs whose ledger records a retryable failure for the given service.</summary>
     Task<IEnumerable<Qso>> GetQslFailuresAsync(string service);
     Task<long> DeleteAllAsync();

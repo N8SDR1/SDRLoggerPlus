@@ -129,126 +129,137 @@ public partial class AdifService : IAdifService
         await _hub.BroadcastAdifImportProgress(new AdifImportProgressEvent(
             qsos.Count, 0, 0, 0, 0, false, null, "Starting import..."));
 
-        // Clear existing logs if requested
-        if (clearExistingLogs)
+        // Check-and-add under the shared gate: the ADIF Monitor reads STD's log file within a second
+        // of STD reporting the same contact over UDP, and both must not find it missing.
+        await QsoIdentity.WriteGate.WaitAsync(cancellationToken);
+        try
         {
-            var deletedCount = await _qsoRepository.DeleteAllAsync();
-            _logger.LogInformation("Cleared {Count} existing QSOs before import", deletedCount);
-        }
-
-        // Build in-memory duplicate detection set for performance
-        HashSet<string>? existingQsoKeys = null;
-        if (skipDuplicates && !clearExistingLogs)
-        {
-            await _hub.BroadcastAdifImportProgress(new AdifImportProgressEvent(
-                qsos.Count, 0, 0, 0, 0, false, null, "Building duplicate detection index..."));
-
-            var existingQsos = await _qsoRepository.GetAllAsync();
-            existingQsoKeys = existingQsos
-                .Select(q => GetQsoKey(q.Callsign, q.QsoDate, q.TimeOn, q.Band, q.Mode))
-                .ToHashSet();
-
-            _logger.LogInformation("Built duplicate detection index with {Count} existing QSOs", existingQsoKeys.Count);
-        }
-
-        // Process QSOs in batches for optimal performance
-        const int batchSize = 1000;
-        var batches = qsos
-            .Select((qso, index) => new { qso, index })
-            .GroupBy(x => x.index / batchSize)
-            .Select(g => g.Select(x => x.qso).ToList())
-            .ToList();
-
-        _logger.LogInformation("Processing {TotalQsos} QSOs in {BatchCount} batches of {BatchSize}",
-            qsos.Count, batches.Count, batchSize);
-
-        var processedCount = 0;
-
-        foreach (var batch in batches)
-        {
-            // Check for cancellation
-            cancellationToken.ThrowIfCancellationRequested();
-
-            var qsosToImport = new List<Qso>();
-
-            foreach (var qso in batch)
+            // Clear existing logs if requested
+            if (clearExistingLogs)
             {
-                try
+                var deletedCount = await _qsoRepository.DeleteAllAsync();
+                _logger.LogInformation("Cleared {Count} existing QSOs before import", deletedCount);
+            }
+
+            // Build in-memory duplicate detection set for performance
+            HashSet<string>? existingQsoKeys = null;
+            if (skipDuplicates && !clearExistingLogs)
+            {
+                await _hub.BroadcastAdifImportProgress(new AdifImportProgressEvent(
+                    qsos.Count, 0, 0, 0, 0, false, null, "Building duplicate detection index..."));
+
+                var existingQsos = await _qsoRepository.GetAllAsync();
+                existingQsoKeys = existingQsos
+                    .Select(QsoIdentity.Key)
+                    .ToHashSet();
+
+                _logger.LogInformation("Built duplicate detection index with {Count} existing QSOs", existingQsoKeys.Count);
+            }
+
+            // Process QSOs in batches for optimal performance
+            const int batchSize = 1000;
+            var batches = qsos
+                .Select((qso, index) => new { qso, index })
+                .GroupBy(x => x.index / batchSize)
+                .Select(g => g.Select(x => x.qso).ToList())
+                .ToList();
+
+            _logger.LogInformation("Processing {TotalQsos} QSOs in {BatchCount} batches of {BatchSize}",
+                qsos.Count, batches.Count, batchSize);
+
+            var processedCount = 0;
+
+            foreach (var batch in batches)
+            {
+                // Check for cancellation
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var qsosToImport = new List<Qso>();
+
+                foreach (var qso in batch)
                 {
-                    // Check for duplicates using in-memory HashSet (much faster than DB queries)
-                    if (existingQsoKeys != null)
+                    try
                     {
-                        var qsoKey = GetQsoKey(qso.Callsign, qso.QsoDate, qso.TimeOn, qso.Band, qso.Mode);
-                        if (existingQsoKeys.Contains(qsoKey))
+                        // Check for duplicates using in-memory HashSet (much faster than DB queries)
+                        if (existingQsoKeys != null)
                         {
-                            skippedDuplicates++;
-                            processedCount++;
-                            continue;
+                            var qsoKey = QsoIdentity.Key(qso);
+                            if (existingQsoKeys.Contains(qsoKey))
+                            {
+                                skippedDuplicates++;
+                                processedCount++;
+                                continue;
+                            }
+
+                            // Add to the set so we don't import duplicates within the same file
+                            existingQsoKeys.Add(qsoKey);
                         }
 
-                        // Add to the set so we don't import duplicates within the same file
-                        existingQsoKeys.Add(qsoKey);
+                        qso.CreatedAt = DateTime.UtcNow;
+                        qso.UpdatedAt = DateTime.UtcNow;
+                        if (stampLogger)
+                            Qrv.QsoRadioSourceStamp.ApplyWatchedImport(qso);
+
+                        // "These QSOs are already in QRZ": the operator says every contact in the
+                        // file is on QRZ, whatever the file records. Without it, each contact keeps
+                        // the QRZ upload state its own record gave it (ApplyQrzUploadState).
+                        if (markAsSyncedToQrz)
+                        {
+                            qso.QrzSyncStatus = SyncStatus.Synced;
+                            qso.QrzSyncedAt ??= DateTime.UtcNow;
+                            // Placeholder when the file carried no QRZ log id.
+                            qso.QrzLogId ??= $"imported-{DateTime.UtcNow:yyyyMMddHHmmss}";
+                        }
+
+                        qsosToImport.Add(qso);
                     }
-
-                    qso.CreatedAt = DateTime.UtcNow;
-                    qso.UpdatedAt = DateTime.UtcNow;
-                    if (stampLogger)
-                        Qrv.QsoRadioSourceStamp.ApplyWatchedImport(qso);
-
-                    // "These QSOs are already in QRZ": the operator says every contact in the
-                    // file is on QRZ, whatever the file records. Without it, each contact keeps
-                    // the QRZ upload state its own record gave it (ApplyQrzUploadState).
-                    if (markAsSyncedToQrz)
+                    catch (Exception ex)
                     {
-                        qso.QrzSyncStatus = SyncStatus.Synced;
-                        qso.QrzSyncedAt ??= DateTime.UtcNow;
-                        // Placeholder when the file carried no QRZ log id.
-                        qso.QrzLogId ??= $"imported-{DateTime.UtcNow:yyyyMMddHHmmss}";
+                        errorCount++;
+                        var errorMsg = $"{qso.Callsign}: {ex.Message}";
+                        errors.Add(errorMsg);
+                        _logger.LogWarning(ex, "Error preparing QSO for import: {Callsign}", qso.Callsign);
                     }
 
-                    qsosToImport.Add(qso);
-                }
-                catch (Exception ex)
-                {
-                    errorCount++;
-                    var errorMsg = $"{qso.Callsign}: {ex.Message}";
-                    errors.Add(errorMsg);
-                    _logger.LogWarning(ex, "Error preparing QSO for import: {Callsign}", qso.Callsign);
+                    processedCount++;
                 }
 
-                processedCount++;
+                // Bulk insert the entire batch with a single database operation
+                if (qsosToImport.Count > 0)
+                {
+                    try
+                    {
+                        await _qsoRepository.CreateBulkAsync(qsosToImport);
+                        importedCount += qsosToImport.Count;
+
+                        _logger.LogInformation("Imported batch: {Imported} QSOs", qsosToImport.Count);
+                    }
+                    catch (Exception ex)
+                    {
+                        errorCount += qsosToImport.Count;
+                        var errorMsg = $"Batch import failed: {ex.Message}";
+                        errors.Add(errorMsg);
+                        _logger.LogError(ex, "Error importing batch of {Count} QSOs", qsosToImport.Count);
+                    }
+                }
+
+                // Send progress update after each batch
+                await _hub.BroadcastAdifImportProgress(new AdifImportProgressEvent(
+                    qsos.Count,
+                    processedCount,
+                    importedCount,
+                    skippedDuplicates,
+                    errorCount,
+                    false,
+                    batch.LastOrDefault()?.Callsign,
+                    $"Processing batch {batches.IndexOf(batch) + 1} of {batches.Count}..."
+                ));
             }
 
-            // Bulk insert the entire batch with a single database operation
-            if (qsosToImport.Count > 0)
-            {
-                try
-                {
-                    await _qsoRepository.CreateBulkAsync(qsosToImport);
-                    importedCount += qsosToImport.Count;
-
-                    _logger.LogInformation("Imported batch: {Imported} QSOs", qsosToImport.Count);
-                }
-                catch (Exception ex)
-                {
-                    errorCount += qsosToImport.Count;
-                    var errorMsg = $"Batch import failed: {ex.Message}";
-                    errors.Add(errorMsg);
-                    _logger.LogError(ex, "Error importing batch of {Count} QSOs", qsosToImport.Count);
-                }
-            }
-
-            // Send progress update after each batch
-            await _hub.BroadcastAdifImportProgress(new AdifImportProgressEvent(
-                qsos.Count,
-                processedCount,
-                importedCount,
-                skippedDuplicates,
-                errorCount,
-                false,
-                batch.LastOrDefault()?.Callsign,
-                $"Processing batch {batches.IndexOf(batch) + 1} of {batches.Count}..."
-            ));
+        }
+        finally
+        {
+            QsoIdentity.WriteGate.Release();
         }
 
         _logger.LogInformation(
@@ -291,25 +302,6 @@ public partial class AdifService : IAdifService
             qsos.Count, importedCount, skippedDuplicates, errorCount, errors, issueSummary);
     }
 
-    /// <summary>
-    /// Identity of a contact for duplicate detection: who, when, and on what band.
-    ///
-    /// Mode used to be part of this key, and that is what let 1,046 duplicate records into a
-    /// 24,544-record log. The same contact exported by two programs arrives with two mode
-    /// spellings — "DATA" and "MFSK", "PH" and "SSB", a truncated "FT2" and the "29" it was
-    /// truncated from — and a key containing the mode reads those as two different QSOs, so
-    /// the second one imports. Mode is the least reliable field in a real ADIF file and the
-    /// worst possible thing to hang identity on.
-    ///
-    /// Band stays, through the normalizer so "40M" and "40m" collapse to one key. It is
-    /// genuinely part of identity — the same station worked on two bands in the same minute is
-    /// two contacts — and unlike mode it is verifiable against the frequency.
-    /// </summary>
-    private static string GetQsoKey(string callsign, DateTime qsoDate, string timeOn, string band, string mode)
-    {
-        _ = mode; // deliberately not part of identity — see above
-        return $"{callsign.ToUpperInvariant()}|{qsoDate.Date:yyyyMMdd}|{timeOn}|{AdifFieldNormalizer.CanonicalBandKey(band)}";
-    }
 
     /// <summary>
     /// Loose match key for confirmation merge — call + band + normalized mode,

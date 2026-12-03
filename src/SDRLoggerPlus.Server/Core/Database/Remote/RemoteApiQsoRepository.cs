@@ -236,6 +236,7 @@ public sealed class RemoteApiQsoRepository : IQsoRepository
     public Task<int> GetPendingSyncCountAsync() => Task.FromResult(0);
     public Task<int> MarkAllQrzSyncedAsync() => Task.FromResult(0);
     public Task<bool> UpdateQslSyncAsync(string id, QslSyncLedger ledger) => Task.FromResult(false);
+    public Task<int> MarkAllQslSyncedAsync(string service, Func<Qso, bool> include) => Task.FromResult(0);
     public Task<IEnumerable<Qso>> GetQslFailuresAsync(string service) => Task.FromResult(Enumerable.Empty<Qso>());
 
     // Destructive whole-log wipe is intentionally NOT proxied — it must be done on the host directly.

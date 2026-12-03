@@ -57,35 +57,3 @@ public class WsjtxQsoMapperTests
     public void ToCreateRequest_EmptyMode_DefaultsToFt8()
         => WsjtxQsoMapper.ToCreateRequest(MakeQso(mode: ""))!.Mode.Should().Be("FT8");
 }
-
-[Trait("Category", "Unit")]
-public class WsjtxDedupeTests
-{
-    private static readonly DateTime T0 = new(2026, 6, 10, 14, 30, 0, DateTimeKind.Utc);
-
-    [Fact]
-    public void TryAdd_FirstTime_True_RepeatWithinWindow_False()
-    {
-        var dedupe = new WsjtxDedupe();
-        dedupe.TryAdd("JA1ABC", T0, T0).Should().BeTrue();
-        dedupe.TryAdd("JA1ABC", T0, T0.AddSeconds(30)).Should().BeFalse();
-        dedupe.TryAdd("ja1abc", T0, T0.AddSeconds(40)).Should().BeFalse(); // case-insensitive
-    }
-
-    [Fact]
-    public void TryAdd_DifferentCallOrMinute_True()
-    {
-        var dedupe = new WsjtxDedupe();
-        dedupe.TryAdd("JA1ABC", T0, T0).Should().BeTrue();
-        dedupe.TryAdd("DL1ABC", T0, T0).Should().BeTrue();
-        dedupe.TryAdd("JA1ABC", T0.AddMinutes(2), T0.AddMinutes(2)).Should().BeTrue();
-    }
-
-    [Fact]
-    public void TryAdd_AfterWindowExpiry_TrueAgain()
-    {
-        var dedupe = new WsjtxDedupe(TimeSpan.FromMinutes(10));
-        dedupe.TryAdd("JA1ABC", T0, T0).Should().BeTrue();
-        dedupe.TryAdd("JA1ABC", T0, T0.AddMinutes(11)).Should().BeTrue();
-    }
-}

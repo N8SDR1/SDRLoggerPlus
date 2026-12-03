@@ -205,13 +205,9 @@ public class LogbookHealthService
             .First().Id;
     }
 
-    /// <summary>Canonical duplicate identity: call + UTC date + minute-of-day + band. Mode excluded
-    /// (the least reliable ADIF field), matching the import dedupe rule.</summary>
-    private static string DuplicateKey(Qso q)
-    {
-        var utc = q.QsoDate.ToUniversalTime();
-        return $"{q.Callsign.ToUpperInvariant()}|{utc:yyyyMMddHHmm}|{AdifFieldNormalizer.CanonicalBandKey(q.Band)}";
-    }
+    /// <summary>Duplicate identity — the same <see cref="QsoIdentity"/> every logging path checks
+    /// before adding a contact, so anything this finds is something they would have refused.</summary>
+    private static string DuplicateKey(Qso q) => QsoIdentity.Key(q);
 
     /// <summary>Collapse sideband/phone/spelling variants so only genuinely different modes count as a
     /// mismatch (SSB≡USB≡LSB≡PH, RTTY≡FSK, PSK*≡PSK). CW vs FT8, JT65 vs JT9, FSK vs FT8 stay distinct.</summary>

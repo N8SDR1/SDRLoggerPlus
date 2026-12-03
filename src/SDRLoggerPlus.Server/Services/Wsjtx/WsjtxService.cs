@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.SignalR;
 using SDRLoggerPlus.Contracts.Api;
 using SDRLoggerPlus.Contracts.Events;
 using SDRLoggerPlus.Contracts.Models;
+using SDRLoggerPlus.Server.Core.Database;
 using SDRLoggerPlus.Server.Hubs;
 
 namespace SDRLoggerPlus.Server.Services.Wsjtx;
@@ -51,7 +52,6 @@ public class WsjtxService : BackgroundService
     private readonly ILogger<WsjtxService> _logger;
     private readonly IHubContext<LogHub, ILogHubClient> _hubContext;
     private readonly ISpotStatusService _spotStatus;
-    private readonly WsjtxDedupe _dedupe = new();
 
     private readonly Listener _primary = new(1);
     private readonly Listener _secondary = new(2);
@@ -540,25 +540,40 @@ public class WsjtxService : BackgroundService
         var request = WsjtxQsoMapper.ToCreateRequest(qso);
         if (request == null) return;
 
-        if (!_dedupe.TryAdd(request.Callsign, qso.DateTimeOff))
-        {
-            _logger.LogDebug("WSJT-X duplicate QSO suppressed: {Call}", request.Callsign);
-            return;
-        }
-
         using var scope = _serviceProvider.CreateScope();
 
         // WSJT-X has no protocol field for QTH and often sends no name, so an
         // auto-logged QSO would otherwise be thinner than a hand-entered one.
         // Backfill from the callbook, but only the gaps — the grid WSJT-X sent
-        // is what the station actually transmitted and always wins.
+        // is what the station actually transmitted and always wins. Done before
+        // taking the gate: it is a network call.
         request = await FillGapsFromCallbookAsync(scope.ServiceProvider, request);
 
+        // Log it only if the log doesn't already hold this contact (QsoIdentity:
+        // call + UTC minute + band). The same contact also arrives from the ADIF
+        // Monitor reading the program's log file, from ADIF-over-UDP, from a second
+        // listener, or as a repeated frame; whichever lands first is kept.
+        var repository = scope.ServiceProvider.GetRequiredService<IQsoRepository>();
         var qsoService = scope.ServiceProvider.GetRequiredService<IQsoService>();
         QsoResponse created;
-        using (Qrv.QsoLoggingOrigin.Use(qso.Id))
+        await QsoIdentity.WriteGate.WaitAsync();
+        try
         {
-            created = await qsoService.CreateAsync(request);
+            if (await QsoIdentity.FindInLogAsync(repository, request.Callsign, request.QsoDate, request.Band) is { } existing)
+            {
+                _logger.LogInformation("WSJT-X source {N}: {Call} on {Band} at {Time:HHmm}Z is already in the log; not logged again",
+                    l.Source, existing.Callsign, existing.Band, request.QsoDate);
+                return;
+            }
+
+            using (Qrv.QsoLoggingOrigin.Use(qso.Id))
+            {
+                created = await qsoService.CreateAsync(request);
+            }
+        }
+        finally
+        {
+            QsoIdentity.WriteGate.Release();
         }
 
         lock (l.StateLock)

@@ -7,6 +7,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using SDRLoggerPlus.Contracts.Api;
 using SDRLoggerPlus.Contracts.Events;
+using SDRLoggerPlus.Contracts.Models;
+using SDRLoggerPlus.Server.Core.Database;
 using SDRLoggerPlus.Server.Hubs;
 using SDRLoggerPlus.Server.Services;
 using SDRLoggerPlus.Server.Services.Wsjtx;
@@ -18,6 +20,10 @@ namespace SDRLoggerPlus.Server.Tests.Tests.Services;
 public class WsjtxServiceTests
 {
     private readonly Mock<IQsoService> _qsoService = new();
+    private readonly Mock<IQsoRepository> _repo = new();
+    // The log as the duplicate check sees it: what this service created, plus anything a test
+    // puts there as if another path (the ADIF Monitor) had logged it first.
+    private readonly List<Qso> _log = new();
     private readonly Mock<ISpotStatusService> _spotStatus = new();
     private readonly Mock<ILogHubClient> _hubClient = new();
     private readonly WsjtxService _service;
@@ -28,7 +34,11 @@ public class WsjtxServiceTests
     public WsjtxServiceTests()
     {
         _qsoService.Setup(q => q.CreateAsync(It.IsAny<CreateQsoRequest>()))
-            .Callback<CreateQsoRequest>(r => _created.Add(r))
+            .Callback<CreateQsoRequest>(r =>
+            {
+                _created.Add(r);
+                _log.Add(new Qso { Callsign = r.Callsign, QsoDate = r.QsoDate, TimeOn = r.TimeOn, Band = r.Band, Mode = r.Mode });
+            })
             .ReturnsAsync((CreateQsoRequest r) => new QsoResponse(
                 "id1", r.Callsign, r.QsoDate, r.TimeOn, null, r.Band, r.Mode, r.Frequency,
                 r.RstSent, r.RstRcvd, null, r.Comment, DateTime.UtcNow));
@@ -44,8 +54,16 @@ public class WsjtxServiceTests
         var hub = new Mock<IHubContext<LogHub, ILogHubClient>>();
         hub.Setup(h => h.Clients).Returns(clients.Object);
 
+        _repo.Setup(r => r.SearchAsync(It.IsAny<QsoSearchRequest>()))
+            .ReturnsAsync((QsoSearchRequest q) =>
+            {
+                var hits = _log.Where(x => x.Callsign.Contains(q.Callsign!, StringComparison.OrdinalIgnoreCase)).ToList();
+                return (hits.AsEnumerable(), hits.Count);
+            });
+
         var services = new ServiceCollection();
         services.AddScoped(_ => _qsoService.Object);
+        services.AddScoped(_ => _repo.Object);
         _service = new WsjtxService(
             services.BuildServiceProvider(), NullLogger<WsjtxService>.Instance,
             hub.Object, _spotStatus.Object);
@@ -117,6 +135,33 @@ public class WsjtxServiceTests
 
         await _service.HandleDatagramAsync(datagram);
         await _service.HandleDatagramAsync(datagram);
+
+        _created.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ContactAlreadyLoggedFromTheProgramsLogFile_NotLoggedAgain()
+    {
+        // STD's ADIF Monitor copy got there first: TimeOn "233000", same minute, same band.
+        var off = new DateTime(2026, 11, 20, 23, 32, 0, DateTimeKind.Utc);
+        _log.Add(new Qso
+        {
+            Callsign = "JA1ABC", QsoDate = off.AddMinutes(-2), TimeOn = "233000", Band = "20m", Mode = "MFSK",
+        });
+
+        await _service.HandleDatagramAsync(BuildQsoLoggedDatagram("JA1ABC", off));
+
+        _created.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SameStationLaterOrOnAnotherBand_IsLogged()
+    {
+        var off = new DateTime(2026, 11, 20, 23, 32, 0, DateTimeKind.Utc);
+        _log.Add(new Qso { Callsign = "JA1ABC", QsoDate = off.AddMinutes(-30), TimeOn = "2300", Band = "20m", Mode = "FT8" });
+        _log.Add(new Qso { Callsign = "JA1ABC", QsoDate = off.AddMinutes(-2), TimeOn = "2330", Band = "40m", Mode = "FT8" });
+
+        await _service.HandleDatagramAsync(BuildQsoLoggedDatagram("JA1ABC", off));
 
         _created.Should().ContainSingle();
     }

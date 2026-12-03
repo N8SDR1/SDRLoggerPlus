@@ -2046,6 +2046,37 @@ function ClubLogSettingsSection() {
 
   const needsToken = clubLog.enabled && !clubLog.token?.trim();
 
+  // "Mark all as already on Club Log" — for a log put on Club Log with its own ADIF upload.
+  const [notMarked, setNotMarked] = useState<number | null>(null);
+  const [markState, setMarkState] = useState<'idle' | 'confirming' | 'working' | 'done'>('idle');
+  const [markResult, setMarkResult] = useState('');
+
+  const refreshNotMarked = useCallback(async () => {
+    try {
+      setNotMarked((await api.getQslNotMarkedCount('clublog')).notMarked);
+    } catch {
+      setNotMarked(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshNotMarked();
+  }, [refreshNotMarked]);
+
+  const handleMarkAll = async () => {
+    setMarkState('working');
+    setMarkResult('');
+    try {
+      const { marked } = await api.markAllQslSynced('clublog');
+      setMarkResult(`Marked ${marked.toLocaleString()} contact${marked === 1 ? '' : 's'} as already on Club Log.`);
+      setMarkState('done');
+      await refreshNotMarked();
+    } catch {
+      setMarkResult('Could not mark the contacts. Is the log service running?');
+      setMarkState('idle');
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -2124,7 +2155,7 @@ function ClubLogSettingsSection() {
             <input
               id="clublog-token"
               type="password"
-              value={clubLog.token}
+              value={clubLog.token ?? ''}
               onChange={(e) => updateClubLogSettings({ token: e.target.value.trim() })}
               placeholder="cl_…"
               autoComplete="off"
@@ -2140,7 +2171,7 @@ function ClubLogSettingsSection() {
             <input
               id="clublog-callsign"
               type="text"
-              value={clubLog.callsign}
+              value={clubLog.callsign ?? ''}
               onChange={(e) => updateClubLogSettings({ callsign: e.target.value.toUpperCase() })}
               placeholder={settings.station.callsign || 'Station callsign'}
               className="glass-input w-full font-mono"
@@ -2168,6 +2199,48 @@ function ClubLogSettingsSection() {
           Test Connection checks the token and callsign in this form without uploading anything.
           Press Save before uploads use them.
         </p>
+      </div>
+
+      {/* Mark all as already on Club Log — no upload. Works whether or not upload is enabled. */}
+      <div className="pt-4 border-t border-glass-100 space-y-3">
+        <h4 className="text-sm font-medium font-ui text-dark-200">Contacts already on Club Log</h4>
+        <p className="text-sm text-dark-300">
+          {notMarked === null
+            ? 'Contacts not marked as sent to Club Log: unknown (log service not reachable).'
+            : `${notMarked.toLocaleString()} of your contacts ${notMarked === 1 ? 'is' : 'are'} not marked as sent to Club Log.`}
+        </p>
+        <p className="text-sm text-dark-300">
+          SDRLogger+ only records uploads it made itself. If you put your log on Club Log another
+          way, such as Club Log's own ADIF upload, mark them here. Their Sync column then shows{' '}
+          <strong className="text-dark-200">C</strong> as sent. Nothing is uploaded to Club Log.
+        </p>
+
+        {markState === 'confirming' ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-sm text-accent-warning">
+              Mark {notMarked?.toLocaleString() ?? 'all'} contact{notMarked === 1 ? '' : 's'} as already on Club Log?
+            </span>
+            <button onClick={handleMarkAll} className="glass-button px-3 py-1.5 text-sm text-accent-warning">
+              Yes, mark them
+            </button>
+            <button onClick={() => setMarkState('idle')} className="glass-button px-3 py-1.5 text-sm">
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <button
+            onClick={() => setMarkState('confirming')}
+            disabled={markState === 'working' || notMarked === 0}
+            className="glass-button px-4 py-2 flex items-center gap-2 text-sm disabled:opacity-50"
+          >
+            {markState === 'working' && <Loader2 className="w-4 h-4 animate-spin" />}
+            <span>Mark all as already on Club Log</span>
+          </button>
+        )}
+
+        {markResult && (
+          <p className={`text-sm ${markState === 'done' ? 'text-accent-success' : 'text-accent-danger'}`}>{markResult}</p>
+        )}
       </div>
     </div>
   );

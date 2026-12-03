@@ -55,6 +55,26 @@ public class QslSyncRecorder
         }
     }
 
+    /// <summary>
+    /// Mark every contact <paramref name="include"/> accepts as already on <paramref name="service"/>,
+    /// without uploading. Holds the same gate as <see cref="RecordAsync"/> so an upload reporting
+    /// back mid-batch can't be overwritten by, or overwrite, the bulk write.
+    /// </summary>
+    public async Task<int> MarkAllSyncedAsync(string service, Func<Qso, bool> include)
+    {
+        await WriteGate.WaitAsync();
+        try
+        {
+            var marked = await _repository.MarkAllQslSyncedAsync(service, include);
+            _logger.LogInformation("QSL ledger: marked {Count} QSOs as already on {Service} (no upload)", marked, service);
+            return marked;
+        }
+        finally
+        {
+            WriteGate.Release();
+        }
+    }
+
     private async Task<bool> RecordLockedAsync(string qsoId, string service, QslUploadResult result)
     {
         var qso = await _repository.GetByIdAsync(qsoId);

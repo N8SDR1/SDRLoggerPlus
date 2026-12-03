@@ -642,6 +642,16 @@ class ApiClient {
     });
   }
 
+  /** Your own contacts not recorded as sent to a QSL service (clublog | hrdlog | eqsl). */
+  async getQslNotMarkedCount(service: 'clublog' | 'hrdlog' | 'eqsl'): Promise<{ notMarked: number }> {
+    return this.fetch(`/qsl-sync/${service}/not-marked-count`);
+  }
+
+  /** Mark them all as already on the service. Uploads nothing. */
+  async markAllQslSynced(service: 'clublog' | 'hrdlog' | 'eqsl'): Promise<{ marked: number }> {
+    return this.fetch(`/qsl-sync/${service}/mark-all-synced`, { method: 'POST' });
+  }
+
   async uploadToLotw(filter: LotwUploadFilter = {}): Promise<LotwUploadResult> {
     return this.fetch('/lotw/upload', {
       method: 'POST',
