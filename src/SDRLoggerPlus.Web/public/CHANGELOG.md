@@ -3,6 +3,20 @@
 All notable changes to SDRLoggerPlus v2 are recorded here.
 This file is bundled with the app and shown in About → Changelog.
 
+## 2026-12-03 — v2.15.13 "Deneb"
+
+**Contacts from STD and other digital programs are no longer logged twice, and contacts you already put on Club Log can be marked as sent.**
+
+### Fixed — the same contact from two inputs is logged once
+A program such as STD can report each contact over the **Decoder Link** (UDP) and also write it to its log file, which the **ADIF Monitor** watches. Both copies went into the log:
+- The ADIF import compared the start time as text, so "2330" from the Decoder Link and "233000" from the log file looked like two different contacts.
+- The Decoder Link never checked the saved log. It only remembered the last few minutes, so a contact the ADIF Monitor had already added, or one from before a restart, was logged again.
+
+Every input now checks your log first: the Decoder Link, the ADIF Monitor, ADIF over UDP and ADIF file import. A contact with the same callsign, band and UTC minute that's already there isn't added again, whichever input reports it first. Mode isn't compared, because programs spell it differently (FT8, MFSK, DATA). The same station on another band, or in a later minute, is still a new contact. **Logbook Health → Find duplicates** uses the same rule, and removes doubles logged before this release.
+
+### Added — Mark all as already on Club Log
+SDRLogger+ only records Club Log uploads it made itself, so contacts put on Club Log another way showed as not sent. If you uploaded your log on clublog.org, use **Settings → Web Logbooks → Club Log → Mark all as already on Club Log**. It shows how many contacts it will mark and asks before marking. Afterwards the Sync column shows them as sent. It uploads nothing, it only marks your own contacts (not ones logged under a club or contest call), and it leaves QRZ upload status alone.
+
 ## 2026-12-03 — v2.15.12 "Deneb"
 
 **Importing a log that's already on QRZ no longer makes Push to QRZ send all of it.**
